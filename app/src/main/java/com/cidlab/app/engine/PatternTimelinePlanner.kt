@@ -31,7 +31,7 @@ data class PatternPlan(
 )
 
 object PatternTimelinePlanner {
-    private val randomPlayTable = longArrayOf(2100L, 2700L, 1850L, 2500L, 2300L, 2800L, 1950L, 2600L)
+    private val randomPlayTable = longArrayOf(1900L, 2500L, 1750L, 2300L, 2100L, 2600L, 1850L, 2400L)
     private val randomFreezeTable = longArrayOf(800L, 1100L, 700L, 1000L, 900L, 1200L, 750L, 1050L)
     private val randomSkipTable = longArrayOf(700L, 1200L, 600L, 1000L, 850L, 1300L, 650L, 1100L)
 
