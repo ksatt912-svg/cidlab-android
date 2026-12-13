@@ -7,6 +7,5 @@ app/build/
 .DS_Store
 *.apk
 *.aab
-*.keystore
 *.jks
 *.p12

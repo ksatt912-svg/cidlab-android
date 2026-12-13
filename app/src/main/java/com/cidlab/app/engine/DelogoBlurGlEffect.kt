@@ -164,7 +164,7 @@ vec3 computeTrueDelogo(vec2 uv, vec4 box, vec2 texel, float strength) {
     softOrig += texture2D(uTexSampler, clampUv(uv + vec2(0.0, r.y))).rgb * 0.20;
     softOrig += texture2D(uTexSampler, clampUv(uv - vec2(0.0, r.y))).rgb * 0.20;
 
-    return mix(softOrig, interp, clamp(strength * 0.96, 0.15, 0.98));
+    return mix(softOrig, interp, clamp(strength * 1.15, 0.20, 1.0));
 }
 
 vec3 computeGaussianBlur(vec2 uv, vec2 texel, float strength) {

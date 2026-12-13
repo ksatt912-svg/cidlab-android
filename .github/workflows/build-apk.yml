@@ -32,6 +32,24 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
+      - name: Ensure Persistent Debug Keystore
+        run: |
+          if [ ! -f app/debug.keystore ]; then
+            keytool -genkeypair -noprompt \
+              -keystore app/debug.keystore \
+              -storetype PKCS12 \
+              -storepass android \
+              -keypass android \
+              -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=CIDLab Debug,O=CIDLab,C=US"
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add app/debug.keystore
+            git commit -m "chore: persist fixed debug keystore for in-place APK updates [skip ci]"
+            git push origin HEAD:main
+          fi
+
       - name: Run Unit Tests
         run: gradle testDebugUnitTest --no-daemon --stacktrace
 

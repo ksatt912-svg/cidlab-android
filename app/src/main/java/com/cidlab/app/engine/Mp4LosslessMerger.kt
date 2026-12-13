@@ -3,6 +3,7 @@ package com.cidlab.app.engine
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -43,12 +44,16 @@ object Mp4LosslessMerger {
             try {
                 firstEx.setDataSource(validParts.first().absolutePath)
                 muxer = MediaMuxer(tmpOut.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                var videoRotation = 0
                 for (i in 0 until firstEx.trackCount) {
                     val fmt = firstEx.getTrackFormat(i)
                     val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
                     if (mime.startsWith("video/") && !hasVideo) {
                         outVideoTrack = muxer.addTrack(fmt)
                         hasVideo = true
+                        if (fmt.containsKey(MediaFormat.KEY_ROTATION)) {
+                            videoRotation = runCatching { fmt.getInteger(MediaFormat.KEY_ROTATION) }.getOrDefault(0)
+                        }
                         val fps = runCatching { fmt.getInteger(MediaFormat.KEY_FRAME_RATE) }.getOrDefault(30)
                         if (fps in 15..120) defaultVideoFrameUs = 1_000_000L / fps.toLong()
                     } else if (mime.startsWith("audio/") && !hasAudio) {
@@ -59,6 +64,19 @@ object Mp4LosslessMerger {
                     }
                 }
                 if (!hasVideo) error("First part MP4 has no video track")
+                if (videoRotation == 0) {
+                    val mmr = MediaMetadataRetriever()
+                    try {
+                        mmr.setDataSource(validParts.first().absolutePath)
+                        videoRotation = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                    } catch (_: Throwable) {
+                    } finally {
+                        runCatching { mmr.release() }
+                    }
+                }
+                if (videoRotation == 90 || videoRotation == 180 || videoRotation == 270) {
+                    muxer.setOrientationHint(videoRotation)
+                }
                 muxer.start()
             } finally {
                 runCatching { firstEx.release() }
