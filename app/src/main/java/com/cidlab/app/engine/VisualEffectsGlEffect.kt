@@ -168,7 +168,9 @@ class VisualPostGlEffect(
     private val brightness: Float = 0f,
     private val microGrain: Float = 0f,
     private val vignette: Float = 0f,
-    private val borderInsetPct: Float = 0f
+    private val borderInsetPct: Float = 0f,
+    private val cardInsetPct: Float = 0f,
+    private val overlayShimmer: Float = 0f
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
         return VisualPostShaderProgram(
@@ -176,7 +178,9 @@ class VisualPostGlEffect(
             brightness = brightness.coerceIn(-0.35f, 0.35f),
             microGrain = microGrain.coerceIn(0f, 0.15f),
             vignette = vignette.coerceIn(0f, 0.85f),
-            borderInsetPct = borderInsetPct.coerceIn(0f, 0.15f)
+            borderInsetPct = borderInsetPct.coerceIn(0f, 0.15f),
+            cardInsetPct = cardInsetPct.coerceIn(0f, 0.25f),
+            overlayShimmer = overlayShimmer.coerceIn(0f, 1.0f)
         )
     }
 
@@ -184,7 +188,9 @@ class VisualPostGlEffect(
         abs(brightness) < 0.005f &&
             microGrain < 0.003f &&
             vignette < 0.005f &&
-            borderInsetPct < 0.003f
+            borderInsetPct < 0.003f &&
+            cardInsetPct < 0.003f &&
+            overlayShimmer < 0.01f
 }
 
 @OptIn(UnstableApi::class)
@@ -193,7 +199,9 @@ private class VisualPostShaderProgram(
     private val brightness: Float,
     private val microGrain: Float,
     private val vignette: Float,
-    private val borderInsetPct: Float
+    private val borderInsetPct: Float,
+    private val cardInsetPct: Float,
+    private val overlayShimmer: Float
 ) : BaseGlShaderProgram(useHdr, 1) {
 
     private val glProgram: GlProgram
@@ -220,12 +228,13 @@ private class VisualPostShaderProgram(
     }
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
-        val timeSeed = ((presentationTimeUs / 1_000L) % 10_000L) * 0.001f
+        val timeSeed = ((presentationTimeUs / 1_000L) % 60_000L) * 0.001f
         try {
             glProgram.use()
             glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            glProgram.setFloatsUniform("uResolution", floatArrayOf(frameWidth.toFloat(), frameHeight.toFloat()))
             glProgram.setFloatsUniform("uParams", floatArrayOf(brightness, microGrain, vignette, borderInsetPct))
-            glProgram.setFloatsUniform("uTime", floatArrayOf(timeSeed, 0f))
+            glProgram.setFloatsUniform("uCard", floatArrayOf(cardInsetPct, overlayShimmer, timeSeed, 0f))
             glProgram.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GlUtil.checkGlError()
@@ -255,8 +264,9 @@ void main() {
         private const val FRAGMENT_SHADER = """
 precision mediump float;
 uniform sampler2D uTexSampler;
+uniform vec2 uResolution;
 uniform vec4 uParams; // x=brightness, y=microGrain, z=vignette, w=borderInsetPct
-uniform vec2 uTime;
+uniform vec4 uCard;   // x=cardInsetPct, y=overlayShimmer, z=timeSeed, w=unused
 varying vec2 vTexSamplingCoord;
 
 float hash12(vec2 p) {
@@ -265,20 +275,75 @@ float hash12(vec2 p) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
+vec2 clampUv(vec2 uv) {
+    return clamp(uv, vec2(0.001), vec2(0.999));
+}
+
+float sdRoundedBox(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + vec2(r);
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+vec3 sampleGlassBg(vec2 uv, vec2 texel) {
+    vec2 bgUv = (uv - 0.5) / 1.32 + 0.5;
+    float rad = 16.0;
+    vec2 r1 = texel * (rad * 0.45);
+    vec2 r2 = texel * rad;
+    vec3 sum = texture2D(uTexSampler, clampUv(bgUv)).rgb * 0.16;
+    sum += texture2D(uTexSampler, clampUv(bgUv + vec2( r1.x,  r1.y))).rgb * 0.09;
+    sum += texture2D(uTexSampler, clampUv(bgUv + vec2(-r1.x,  r1.y))).rgb * 0.09;
+    sum += texture2D(uTexSampler, clampUv(bgUv + vec2( r1.x, -r1.y))).rgb * 0.09;
+    sum += texture2D(uTexSampler, clampUv(bgUv + vec2(-r1.x, -r1.y))).rgb * 0.09;
+    sum += texture2D(uTexSampler, clampUv(bgUv + vec2( r2.x,  0.0))).rgb * 0.06;
+    sum += texture2D(uTexSampler, clampUv(bgUv + vec2(-r2.x,  0.0))).rgb * 0.06;
+    sum += texture2D(uTexSampler, clampUv(bgUv + vec2( 0.0,  r2.y))).rgb * 0.06;
+    sum += texture2D(uTexSampler, clampUv(bgUv + vec2( 0.0, -r2.y))).rgb * 0.06;
+    sum += texture2D(uTexSampler, clampUv(bgUv + vec2( r2.x * 0.707,  r2.y * 0.707))).rgb * 0.06;
+    sum += texture2D(uTexSampler, clampUv(bgUv + vec2(-r2.x * 0.707,  r2.y * 0.707))).rgb * 0.06;
+    sum += texture2D(uTexSampler, clampUv(bgUv + vec2( r2.x * 0.707, -r2.y * 0.707))).rgb * 0.06;
+    sum += texture2D(uTexSampler, clampUv(bgUv + vec2(-r2.x * 0.707, -r2.y * 0.707))).rgb * 0.06;
+    return sum * 0.68;
+}
+
 void main() {
     vec2 uv = vTexSamplingCoord;
-    float inset = uParams.w;
+    float cardInset = uCard.x;
+    float shimmer = uCard.y;
+    float timeSeed = uCard.z;
+    float borderInset = uParams.w;
+
+    float minDim = max(1.0, min(uResolution.x, uResolution.y));
+    vec2 texel = 1.0 / max(uResolution, vec2(1.0));
     vec3 col;
 
-    if (inset > 0.003) {
-        if (uv.x < inset || uv.x > 1.0 - inset || uv.y < inset || uv.y > 1.0 - inset) {
+    if (cardInset > 0.003) {
+        vec2 aspect = uResolution / minDim;
+        vec2 p = (uv - 0.5) * aspect;
+        vec2 halfExt = 0.5 * aspect;
+        float cornerR = 0.045;
+        float dCard = sdRoundedBox(p, halfExt - vec2(cardInset), cornerR);
+        float aa = 1.5 / minDim;
+        float inside = 1.0 - smoothstep(-aa, aa, dCard);
+
+        vec2 fgUv = (uv - cardInset) / max(0.05, 1.0 - 2.0 * cardInset);
+        vec3 fg = texture2D(uTexSampler, clampUv(fgUv)).rgb;
+        if (inside >= 0.999) {
+            col = fg;
+        } else {
+            vec3 bg = sampleGlassBg(uv, texel);
+            col = mix(bg, fg, inside);
+        }
+        float rim = 1.0 - smoothstep(0.0, aa * 2.0, abs(dCard));
+        col = mix(col, vec3(0.92, 0.96, 1.0), rim * 0.35);
+    } else if (borderInset > 0.003) {
+        if (uv.x < borderInset || uv.x > 1.0 - borderInset || uv.y < borderInset || uv.y > 1.0 - borderInset) {
             col = vec3(0.06, 0.07, 0.09);
         } else {
-            vec2 innerUv = (uv - inset) / max(0.01, 1.0 - 2.0 * inset);
-            col = texture2D(uTexSampler, clamp(innerUv, vec2(0.001), vec2(0.999))).rgb;
+            vec2 innerUv = (uv - borderInset) / max(0.01, 1.0 - 2.0 * borderInset);
+            col = texture2D(uTexSampler, clampUv(innerUv)).rgb;
         }
     } else {
-        col = texture2D(uTexSampler, clamp(uv, vec2(0.001), vec2(0.999))).rgb;
+        col = texture2D(uTexSampler, clampUv(uv)).rgb;
     }
 
     // Brightness
@@ -291,9 +356,17 @@ void main() {
         col *= clamp(vig, 0.2, 1.0);
     }
 
+    // Animated light sweep + subtle scanline shimmer to perturb spatial embeddings
+    if (shimmer > 0.01) {
+        float diag = uv.x * 0.7 + uv.y * 0.5 - fract(timeSeed * 0.28) * 1.6 + 0.3;
+        float beam = exp(-diag * diag * 18.0) * 0.09 * shimmer;
+        float scan = sin(uv.y * uResolution.y * 0.55 + timeSeed * 9.0) * 0.018 * shimmer;
+        col = clamp(col + vec3(beam + scan), 0.0, 1.0);
+    }
+
     // Micro-grain
     if (uParams.y > 0.003) {
-        float n = hash12(gl_FragCoord.xy + vec2(uTime.x * 17.3, uTime.x * 31.7));
+        float n = hash12(gl_FragCoord.xy + vec2(timeSeed * 17.3, timeSeed * 31.7));
         col = clamp(col + (n - 0.5) * uParams.y, 0.0, 1.0);
     }
 

@@ -11,6 +11,7 @@ class PatternTimelinePlannerTest {
     fun baselineManualConfigProducesPlayFreezeSkipCadence() {
         val cfg = LabConfig(
             playSec = 2.9f,
+            playIsOutputTime = false,
             freezeSec = 1.0f,
             skipSec = 1.0f,
             speed = 1.0f
@@ -90,6 +91,24 @@ class PatternTimelinePlannerTest {
         chunks.forEach { chunk ->
             assertTrue(chunk.size in 1..20)
             assertEquals("Each chunk should start with PLAY", SliceKind.PLAY, chunk.first().kind)
+        }
+    }
+
+    @Test
+    fun dynamicCameraAppliesBaseZoomWithoutUnrequestedTilt() {
+        val cfg = LabConfig(
+            playSec = 2.0f,
+            freezeSec = 1.0f,
+            baseZoom = 1.10f,
+            dynamicCamera = true,
+            rotationDeg = 0f,
+            alternateTilt = false
+        )
+        val plan = PatternTimelinePlanner.buildPlan(sourceDurationMs = 15_000L, config = cfg)
+        assertTrue(plan.slices.isNotEmpty())
+        plan.slices.forEach { s ->
+            assertEquals("No tilt unless requested", 0f, s.tiltDeg, 0.001f)
+            assertTrue("Base zoom should be applied", s.zoomStart >= 1.10f)
         }
     }
 }

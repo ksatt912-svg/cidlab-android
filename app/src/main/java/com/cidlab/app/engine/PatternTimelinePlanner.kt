@@ -32,11 +32,10 @@ data class PatternPlan(
 
 object PatternTimelinePlanner {
     private val jitterSteps = floatArrayOf(-0.6f, 0.8f, -0.9f, 0.5f, -0.4f, 1.0f, -0.7f, 0.4f)
-    private val camZooms = floatArrayOf(1.04f, 1.10f, 1.06f, 1.12f, 1.05f, 1.09f)
-    private val camAnchorsX = floatArrayOf(0.46f, 0.54f, 0.48f, 0.52f, 0.45f, 0.55f)
-    private val camAnchorsY = floatArrayOf(0.48f, 0.52f, 0.50f, 0.47f, 0.53f, 0.50f)
-    private val camTilts = floatArrayOf(-0.9f, 0.8f, -0.6f, 1.0f, -0.7f, 0.9f)
-    private val camDrifts = floatArrayOf(0.016f, -0.016f, 0.012f, -0.014f, 0.014f, -0.012f)
+    private val camZooms = floatArrayOf(1.04f, 1.11f, 1.06f, 1.14f, 1.05f, 1.10f)
+    private val camAnchorsX = floatArrayOf(0.45f, 0.55f, 0.47f, 0.53f, 0.44f, 0.56f)
+    private val camAnchorsY = floatArrayOf(0.47f, 0.53f, 0.50f, 0.46f, 0.54f, 0.50f)
+    private val camDrifts = floatArrayOf(0.018f, -0.018f, 0.014f, -0.016f, 0.016f, -0.014f)
 
     fun buildPlan(
         sourceDurationMs: Long,
@@ -57,7 +56,7 @@ object PatternTimelinePlanner {
 
         val basePlayMs = (config.playSec * 1000f).roundToLong().coerceIn(500L, 6000L)
         val baseFreezeMs = (config.freezeSec * 1000f).roundToLong().coerceIn(0L, 3000L)
-        val baseSkipMs = (config.skipSec * 1000f).roundToLong().coerceIn(0L, 4000L)
+        val baseSkipMs = (config.skipSec * 1000f).roundToLong().coerceIn(0L, 6000L)
         val jitterFraction = config.randomJitterPct.coerceIn(0, 35) / 100f
 
         while (cursorMs + 150L < effectiveEndMs) {
@@ -81,7 +80,7 @@ object PatternTimelinePlanner {
                 0L
             }
             val skipMs = if (baseSkipMs >= 100L) {
-                (baseSkipMs * (1f + j * 0.7f)).roundToLong().coerceIn(100L, 4500L)
+                (baseSkipMs * (1f + j * 0.7f)).roundToLong().coerceIn(100L, 6500L)
             } else {
                 0L
             }
@@ -93,12 +92,12 @@ object PatternTimelinePlanner {
 
             val playOutMs = (actualSrcLen.toDouble() / cycleSpeed.toDouble()).roundToLong().coerceAtLeast(100L)
             val camIdx = cycle % camZooms.size
-            val camZoom = if (config.dynamicCamera) camZooms[camIdx] else 1.0f
+            val baseZ = config.baseZoom.coerceIn(1.0f, 1.35f)
+            val camZoom = if (config.dynamicCamera) baseZ * camZooms[camIdx] else baseZ
             val anchorX = if (config.dynamicCamera) camAnchorsX[camIdx] else 0.5f
             val anchorY = if (config.dynamicCamera) camAnchorsY[camIdx] else 0.5f
             val altTilt = if (config.alternateTilt) (if (cycle % 2 == 0) 0.9f else -0.9f) else 0f
-            val dynTilt = if (config.dynamicCamera) camTilts[camIdx] else 0f
-            val totalTilt = (config.rotationDeg + altTilt + dynTilt).coerceIn(-6.0f, 6.0f)
+            val totalTilt = (config.rotationDeg + altTilt).coerceIn(-6.0f, 6.0f)
             val drift = if (config.dynamicCamera) camDrifts[camIdx] else 0f
 
             slices += PlannedSlice(

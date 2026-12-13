@@ -597,8 +597,24 @@ private fun TimelineTabSection(
             }
         }
 
-        SliderRow("Frame Skip (ကျော်ချိန်)", "${"%.1f".format(config.skipSec)}s", config.skipSec, 0.0f..4.0f, enabled) { v ->
+        SliderRow("Frame Skip (Clip ကြား ကျော်ချိန်)", "${"%.1f".format(config.skipSec)}s", config.skipSec, 0.0f..6.0f, enabled) { v ->
             onUpdate { it.copy(skipSec = ((v * 10f).roundToInt() / 10f)) }
+        }
+
+        Text("In-Clip Frame Drop (ပြနေစဉ် Frame ဖြုတ်ချခြင်း):", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0 to "Original", 20 to "20fps", 15 to "15fps", 12 to "12fps", 10 to "10fps").forEach { (fps, label) ->
+                FilterChip(
+                    selected = config.targetFps == fps,
+                    onClick = { onUpdate { it.copy(targetFps = fps) } },
+                    enabled = enabled,
+                    label = { Text(label, fontSize = 11.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AccentAmber,
+                        selectedLabelColor = Color.Black
+                    )
+                )
+            }
         }
 
         SliderRow("Speed A", "${"%.2f".format(config.speed)}x", config.speed, 0.70f..1.40f, enabled) { v ->
@@ -624,12 +640,24 @@ private fun VisualTabSection(
     enabled: Boolean,
     onUpdate: ((LabConfig) -> LabConfig) -> Unit
 ) {
-    SectionCard("Camera, Color, Grain & Border") {
-        ToggleRow("Horizontal Mirror (ဘယ်ညာလှန်)", config.mirrorHorizontal, enabled) { b ->
+    SectionCard("Camera, Living Card, Color & Shimmer") {
+        ToggleRow("Horizontal Mirror (တစ်ပုဒ်လုံး ဘယ်ညာလှန်)", config.mirrorHorizontal, enabled) { b ->
             onUpdate { it.copy(mirrorHorizontal = b) }
         }
-        ToggleRow("Dynamic Camera (Zoom / Pan / Drift)", config.dynamicCamera, enabled) { b ->
+        ToggleRow("Dynamic Camera (Zoom / Pan Drift Only)", config.dynamicCamera, enabled) { b ->
             onUpdate { it.copy(dynamicCamera = b) }
+        }
+        SliderRow("Base Zoom (ပုံသေချဲ့)", "${"%.2f".format(config.baseZoom)}x", config.baseZoom, 1.00f..1.35f, enabled) { v ->
+            onUpdate { it.copy(baseZoom = ((v * 50f).roundToInt() / 50f)) }
+        }
+        SliderRow("Horizontal Squeeze / Stretch", "${"%.2f".format(config.squeezeX)}x", config.squeezeX, 0.90f..1.10f, enabled) { v ->
+            onUpdate { it.copy(squeezeX = ((v * 50f).roundToInt() / 50f)) }
+        }
+        SliderRow("Living-Glass Card Inset (Blur BG Card)", "${(config.cardInsetPct * 100).roundToInt()}%", config.cardInsetPct, 0f..0.22f, enabled) { v ->
+            onUpdate { it.copy(cardInsetPct = v) }
+        }
+        SliderRow("Animated Overlay Shimmer", "${(config.overlayShimmer * 100).roundToInt()}%", config.overlayShimmer, 0f..1.0f, enabled) { v ->
+            onUpdate { it.copy(overlayShimmer = v) }
         }
         ToggleRow("Alternate Micro-Tilt (±0.9°)", config.alternateTilt, enabled) { b ->
             onUpdate { it.copy(alternateTilt = b) }
@@ -733,7 +761,7 @@ private fun PresetsTabSection(
                         Text(preset.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                         val c = preset.config
                         Text(
-                            text = "Play ${c.playSec}s • Frz ${c.freezeSec}s • Skip ${c.skipSec}s • ${c.speed}x • ${c.aspectRatio.label} • Delogo:${c.delogoBoxes.size}",
+                            text = "Play ${c.playSec}s • Frz ${c.freezeSec}s • Skip ${c.skipSec}s • ${c.speed}x • ${if (c.targetFps > 0) "${c.targetFps}fps" else "OrigFPS"} • Delogo:${c.delogoBoxes.size}",
                             color = TextSecondary,
                             fontSize = 11.sp
                         )

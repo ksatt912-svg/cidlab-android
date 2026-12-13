@@ -14,6 +14,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.Crop
+import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
@@ -320,7 +321,9 @@ object PatternVideoRenderer {
             brightness = config.brightness,
             microGrain = config.microGrain,
             vignette = config.vignette,
-            borderInsetPct = config.borderInsetPct
+            borderInsetPct = config.borderInsetPct,
+            cardInsetPct = config.cardInsetPct,
+            overlayShimmer = config.overlayShimmer
         )
         val hasPostVisual = !postVisualEffect.isNoOp(targetW, targetH)
 
@@ -347,6 +350,9 @@ object PatternVideoRenderer {
                 if (slice.kind == SliceKind.PLAY && abs(slice.speed - 1.0f) > 0.005f) {
                     add(SpeedChangeEffect(slice.speed))
                 }
+                if (slice.kind == SliceKind.PLAY && config.targetFps in listOf(10, 12, 15, 20)) {
+                    add(FrameDropEffect.createDefaultFrameDropEffect(config.targetFps.toFloat()))
+                }
                 if (delogoEffect != null) {
                     add(delogoEffect)
                 }
@@ -371,7 +377,8 @@ object PatternVideoRenderer {
                     slice.zoomEnd > 1.005f ||
                     abs(slice.zoomEnd - slice.zoomStart) > 0.005f ||
                     abs(slice.tiltDeg) > 0.05f ||
-                    abs(slice.panDriftX) > 0.001f
+                    abs(slice.panDriftX) > 0.001f ||
+                    abs(config.squeezeX - 1.0f) > 0.002f
                 if (needsCam) {
                     add(
                         SmoothZoomGlEffect(
@@ -381,7 +388,8 @@ object PatternVideoRenderer {
                             anchorX = slice.anchorX,
                             anchorY = slice.anchorY,
                             tiltDeg = slice.tiltDeg,
-                            panDriftX = slice.panDriftX
+                            panDriftX = slice.panDriftX,
+                            squeezeX = config.squeezeX
                         )
                     )
                 }

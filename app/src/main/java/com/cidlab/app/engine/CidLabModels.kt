@@ -135,13 +135,14 @@ data class CropMargins(
 
 data class LabConfig(
     // Timeline & Freeze & Speed
-    val playSec: Float = 2.9f,
-    val playIsOutputTime: Boolean = false,
+    val playSec: Float = 2.0f,
+    val playIsOutputTime: Boolean = true,
     val freezeSec: Float = 1.0f,
     val freezeZoomStart: Float = 1.00f,
     val freezeZoomEnd: Float = 1.12f,
     val freezeDirection: FreezeDirection = FreezeDirection.ZOOM_IN,
-    val skipSec: Float = 1.0f,
+    val skipSec: Float = 1.5f,
+    val targetFps: Int = 0, // 0 = Original, or 20 / 15 / 12 / 10
     val speed: Float = 1.0f,
     val alternateSpeedEnabled: Boolean = false,
     val alternateSpeed: Float = 1.12f,
@@ -149,6 +150,8 @@ data class LabConfig(
 
     // Camera & Geometry
     val mirrorHorizontal: Boolean = false,
+    val baseZoom: Float = 1.0f,
+    val squeezeX: Float = 1.0f,
     val rotationDeg: Float = 0f,
     val alternateTilt: Boolean = false,
     val dynamicCamera: Boolean = false,
@@ -161,6 +164,8 @@ data class LabConfig(
     val microGrain: Float = 0f,
     val vignette: Float = 0f,
     val borderInsetPct: Float = 0f,
+    val cardInsetPct: Float = 0f,
+    val overlayShimmer: Float = 0f,
 
     // Crop & Aspect Ratio
     val aspectRatio: AspectRatioOption = AspectRatioOption.ORIGINAL,
@@ -182,8 +187,9 @@ data class LabConfig(
         } else {
             "${"%.2f".format(speed)}x"
         }
+        val fpsTag = if (targetFps > 0) "_${targetFps}fps" else ""
         val blurTag = if (delogoBoxes.isNotEmpty()) "_delogo${delogoBoxes.size}" else ""
-        return "${cleanHint}_p${"%.1f".format(playSec)}_f${"%.1f".format(freezeSec)}_s${"%.1f".format(skipSec)}_${spdTag}${blurTag}"
+        return "${cleanHint}_p${"%.1f".format(playSec)}_f${"%.1f".format(freezeSec)}_s${"%.1f".format(skipSec)}_${spdTag}${fpsTag}${blurTag}"
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -194,11 +200,14 @@ data class LabConfig(
         put("freezeZoomEnd", freezeZoomEnd.toDouble())
         put("freezeDirection", freezeDirection.name)
         put("skipSec", skipSec.toDouble())
+        put("targetFps", targetFps)
         put("speed", speed.toDouble())
         put("alternateSpeedEnabled", alternateSpeedEnabled)
         put("alternateSpeed", alternateSpeed.toDouble())
         put("randomJitterPct", randomJitterPct)
         put("mirrorHorizontal", mirrorHorizontal)
+        put("baseZoom", baseZoom.toDouble())
+        put("squeezeX", squeezeX.toDouble())
         put("rotationDeg", rotationDeg.toDouble())
         put("alternateTilt", alternateTilt)
         put("dynamicCamera", dynamicCamera)
@@ -209,6 +218,8 @@ data class LabConfig(
         put("microGrain", microGrain.toDouble())
         put("vignette", vignette.toDouble())
         put("borderInsetPct", borderInsetPct.toDouble())
+        put("cardInsetPct", cardInsetPct.toDouble())
+        put("overlayShimmer", overlayShimmer.toDouble())
         put("aspectRatio", aspectRatio.name)
         put("customRatioW", customRatioW.toDouble())
         put("customRatioH", customRatioH.toDouble())
@@ -230,19 +241,22 @@ data class LabConfig(
                 }
             }
             return LabConfig(
-                playSec = obj.optDouble("playSec", 2.9).toFloat().coerceIn(0.5f, 6.0f),
-                playIsOutputTime = obj.optBoolean("playIsOutputTime", false),
+                playSec = obj.optDouble("playSec", 2.0).toFloat().coerceIn(0.5f, 6.0f),
+                playIsOutputTime = obj.optBoolean("playIsOutputTime", true),
                 freezeSec = obj.optDouble("freezeSec", 1.0).toFloat().coerceIn(0f, 3.0f),
                 freezeZoomStart = obj.optDouble("freezeZoomStart", 1.0).toFloat().coerceIn(1.0f, 1.35f),
                 freezeZoomEnd = obj.optDouble("freezeZoomEnd", 1.12).toFloat().coerceIn(1.0f, 1.40f),
                 freezeDirection = runCatching { FreezeDirection.valueOf(obj.optString("freezeDirection")) }
                     .getOrDefault(FreezeDirection.ZOOM_IN),
-                skipSec = obj.optDouble("skipSec", 1.0).toFloat().coerceIn(0f, 4.0f),
+                skipSec = obj.optDouble("skipSec", 1.5).toFloat().coerceIn(0f, 6.0f),
+                targetFps = obj.optInt("targetFps", 0).coerceIn(0, 60),
                 speed = obj.optDouble("speed", 1.0).toFloat().coerceIn(0.70f, 1.40f),
                 alternateSpeedEnabled = obj.optBoolean("alternateSpeedEnabled", false),
                 alternateSpeed = obj.optDouble("alternateSpeed", 1.12).toFloat().coerceIn(0.70f, 1.40f),
                 randomJitterPct = obj.optInt("randomJitterPct", 0).coerceIn(0, 35),
                 mirrorHorizontal = obj.optBoolean("mirrorHorizontal", false),
+                baseZoom = obj.optDouble("baseZoom", 1.0).toFloat().coerceIn(1.0f, 1.35f),
+                squeezeX = obj.optDouble("squeezeX", 1.0).toFloat().coerceIn(0.90f, 1.10f),
                 rotationDeg = obj.optDouble("rotationDeg", 0.0).toFloat().coerceIn(-5f, 5f),
                 alternateTilt = obj.optBoolean("alternateTilt", false),
                 dynamicCamera = obj.optBoolean("dynamicCamera", false),
@@ -253,6 +267,8 @@ data class LabConfig(
                 microGrain = obj.optDouble("microGrain", 0.0).toFloat().coerceIn(0f, 0.12f),
                 vignette = obj.optDouble("vignette", 0.0).toFloat().coerceIn(0f, 0.8f),
                 borderInsetPct = obj.optDouble("borderInsetPct", 0.0).toFloat().coerceIn(0f, 0.12f),
+                cardInsetPct = obj.optDouble("cardInsetPct", 0.0).toFloat().coerceIn(0f, 0.24f),
+                overlayShimmer = obj.optDouble("overlayShimmer", 0.0).toFloat().coerceIn(0f, 1.0f),
                 aspectRatio = runCatching { AspectRatioOption.valueOf(obj.optString("aspectRatio")) }
                     .getOrDefault(AspectRatioOption.ORIGINAL),
                 customRatioW = obj.optDouble("customRatioW", 9.0).toFloat().coerceIn(1f, 32f),

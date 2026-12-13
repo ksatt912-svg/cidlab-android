@@ -10,45 +10,57 @@ object PresetRepository {
 
     val starterPresets: List<SavedPreset> = listOf(
         SavedPreset(
-            id = "starter_29_10_10",
-            name = "Starter: 2.9s Play / 1s Freeze / 1s Skip",
+            id = "starter_drama_shield1",
+            name = "Drama Shield 1: 1.8s Out + 12fps + Zoom/Squeeze",
             isBuiltIn = true,
             config = LabConfig(
-                playSec = 2.9f,
-                freezeSec = 1.0f,
-                skipSec = 1.0f,
-                speed = 1.0f
-            )
-        ),
-        SavedPreset(
-            id = "starter_slow085_shield",
-            name = "Starter: 0.85x + 2.5s Out + Delogo + Mirror",
-            isBuiltIn = true,
-            config = LabConfig(
-                playSec = 2.5f,
+                playSec = 1.8f,
                 playIsOutputTime = true,
                 freezeSec = 1.0f,
-                skipSec = 1.0f,
-                speed = 0.85f,
+                skipSec = 2.0f,
+                targetFps = 12,
+                speed = 0.80f,
                 mirrorHorizontal = true,
+                baseZoom = 1.12f,
+                squeezeX = 0.94f,
                 dynamicCamera = true,
+                contrast = 0.08f,
+                saturation = 10f,
                 microGrain = 0.03f,
-                delogoBoxes = listOf(DelogoBox(x = 0.04f, y = 0.04f, w = 0.24f, h = 0.10f))
+                overlayShimmer = 0.25f
             )
         ),
         SavedPreset(
-            id = "starter_shorts_9_16",
-            name = "Starter: 9:16 Blur-BG + Alt Speed",
+            id = "starter_drama_glass",
+            name = "Drama Shield 2: Living Card 12% + 15fps + 1.6s Out",
             isBuiltIn = true,
             config = LabConfig(
-                playSec = 2.4f,
-                freezeSec = 0.9f,
-                skipSec = 0.9f,
+                playSec = 1.6f,
+                playIsOutputTime = true,
+                freezeSec = 1.2f,
+                skipSec = 1.8f,
+                targetFps = 15,
                 speed = 0.85f,
                 alternateSpeedEnabled = true,
                 alternateSpeed = 1.12f,
-                aspectRatio = AspectRatioOption.RATIO_9_16,
-                fitMode = RatioFitMode.BLUR_BG
+                mirrorHorizontal = true,
+                baseZoom = 1.08f,
+                cardInsetPct = 0.12f,
+                contrast = 0.06f,
+                microGrain = 0.03f,
+                overlayShimmer = 0.20f
+            )
+        ),
+        SavedPreset(
+            id = "starter_29_10_10",
+            name = "Baseline: 2.0s Out / 1s Freeze / 1.5s Skip",
+            isBuiltIn = true,
+            config = LabConfig(
+                playSec = 2.0f,
+                playIsOutputTime = true,
+                freezeSec = 1.0f,
+                skipSec = 1.5f,
+                speed = 1.0f
             )
         )
     )

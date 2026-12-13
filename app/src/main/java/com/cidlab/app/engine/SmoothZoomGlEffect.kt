@@ -11,6 +11,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
+import kotlin.math.abs
 
 @OptIn(UnstableApi::class)
 class SmoothZoomGlEffect(
@@ -20,28 +21,31 @@ class SmoothZoomGlEffect(
     private val anchorX: Float = 0.5f,
     private val tiltDeg: Float = 0.0f,
     private val anchorY: Float = 0.5f,
-    private val panDriftX: Float = 0.0f
+    private val panDriftX: Float = 0.0f,
+    private val squeezeX: Float = 1.0f
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
         return SmoothZoomShaderProgram(
             useHdr = useHdr,
-            zoomStart = zoomStart.coerceIn(1.0f, 1.45f),
-            zoomEnd = zoomEnd.coerceIn(1.0f, 1.45f),
+            zoomStart = zoomStart.coerceIn(1.0f, 1.55f),
+            zoomEnd = zoomEnd.coerceIn(1.0f, 1.55f),
             durationUs = durationUs.coerceAtLeast(100_000L),
             anchorX = anchorX.coerceIn(0.20f, 0.80f),
             tiltDeg = tiltDeg.coerceIn(-6.0f, 6.0f),
             anchorY = anchorY.coerceIn(0.20f, 0.80f),
-            panDriftX = panDriftX.coerceIn(-0.06f, 0.06f)
+            panDriftX = panDriftX.coerceIn(-0.06f, 0.06f),
+            squeezeX = squeezeX.coerceIn(0.90f, 1.10f)
         )
     }
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean =
-        kotlin.math.abs(zoomEnd - zoomStart) < 0.002f &&
-            kotlin.math.abs(zoomStart - 1.0f) < 0.002f &&
-            kotlin.math.abs(tiltDeg) < 0.02f &&
-            kotlin.math.abs(anchorX - 0.5f) < 0.005f &&
-            kotlin.math.abs(anchorY - 0.5f) < 0.005f &&
-            kotlin.math.abs(panDriftX) < 0.001f
+        abs(zoomEnd - zoomStart) < 0.002f &&
+            abs(zoomStart - 1.0f) < 0.002f &&
+            abs(tiltDeg) < 0.02f &&
+            abs(anchorX - 0.5f) < 0.005f &&
+            abs(anchorY - 0.5f) < 0.005f &&
+            abs(panDriftX) < 0.001f &&
+            abs(squeezeX - 1.0f) < 0.002f
 }
 
 @OptIn(UnstableApi::class)
@@ -53,7 +57,8 @@ private class SmoothZoomShaderProgram(
     private val anchorX: Float,
     private val tiltDeg: Float,
     private val anchorY: Float,
-    private val panDriftX: Float
+    private val panDriftX: Float,
+    private val squeezeX: Float
 ) : BaseGlShaderProgram(useHdr, 1) {
 
     private val glProgram: GlProgram
@@ -61,11 +66,11 @@ private class SmoothZoomShaderProgram(
     private var frameWidth: Int = 1280
     private var frameHeight: Int = 720
     private val tiltRad: Float = Math.toRadians(tiltDeg.toDouble()).toFloat()
-    private val safetyScale: Float = if (kotlin.math.abs(tiltDeg) > 0.05f) {
-        1.0f + kotlin.math.abs(kotlin.math.sin(tiltRad.toDouble()).toFloat()) * 1.65f
-    } else {
-        1.0f
-    }
+    private val safetyScale: Float = maxOf(
+        if (abs(tiltDeg) > 0.05f) 1.0f + abs(kotlin.math.sin(tiltRad.toDouble()).toFloat()) * 1.65f else 1.0f,
+        if (squeezeX < 1.0f) (1.0f / squeezeX) else 1.0f,
+        if (squeezeX > 1.0f) squeezeX else 1.0f
+    )
 
     init {
         try {
@@ -100,7 +105,7 @@ private class SmoothZoomShaderProgram(
             glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
             glProgram.setFloatsUniform("uResolution", floatArrayOf(frameWidth.toFloat(), frameHeight.toFloat()))
             glProgram.setFloatsUniform("uCamera", floatArrayOf(currentZoom, anchorX, tiltRad, anchorY))
-            glProgram.setFloatsUniform("uExtra", floatArrayOf(currentPanOffsetX, 1.0f, 0.0f, 0.0f))
+            glProgram.setFloatsUniform("uExtra", floatArrayOf(currentPanOffsetX, squeezeX, 0.0f, 0.0f))
             glProgram.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GlUtil.checkGlError()
@@ -141,6 +146,7 @@ void main() {
     float ang = uCamera.z;
     float anchorY = uCamera.w;
     float panOffsetX = uExtra.x;
+    float squeezeX = clamp(uExtra.y, 0.85, 1.15);
 
     float minDim = max(1.0, min(uResolution.x, uResolution.y));
     vec2 aspect = uResolution / minDim;
@@ -150,8 +156,9 @@ void main() {
     float s = sin(ang);
     vec2 rp = vec2(p.x * c - p.y * s, p.x * s + p.y * c);
     vec2 centered = rp / aspect;
+    centered.x /= squeezeX;
 
-    float maxShiftX = max(0.0, 1.0 - 1.0 / max(1.0, z)) * 0.45;
+    float maxShiftX = max(0.0, 1.0 - 1.0 / max(1.0, z * squeezeX)) * 0.45;
     float maxShiftY = max(0.0, 1.0 - 1.0 / max(1.0, z)) * 0.45;
     float panX = clamp((anchorX - 0.5) * 2.0 * maxShiftX + panOffsetX, -maxShiftX, maxShiftX);
     float panY = (0.5 - anchorY) * 2.0 * maxShiftY;
