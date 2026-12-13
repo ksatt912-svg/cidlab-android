@@ -78,4 +78,18 @@ class PatternTimelinePlannerTest {
         assertTrue(box.y + box.h <= 1.001f)
         assertEquals(1.0f, box.strength, 0.001f)
     }
+
+    @Test
+    fun longVideoSplitsIntoSafeChunksKeepingPlayFreezePairsTogether() {
+        val cfg = LabConfig(playSec = 2.7f, freezeSec = 1.5f, skipSec = 1.5f, speed = 0.70f)
+        val plan = PatternTimelinePlanner.buildPlan(sourceDurationMs = 543_000L, config = cfg)
+        assertTrue("9-minute video should have > 200 slices", plan.slices.size > 200)
+        val chunks = PatternVideoRenderer.splitSlicesIntoChunks(plan.slices, maxSlicesPerChunk = 20)
+        assertTrue("Should split into multiple chunks", chunks.size >= 10)
+        assertEquals(plan.slices.size, chunks.sumOf { it.size })
+        chunks.forEach { chunk ->
+            assertTrue(chunk.size in 1..20)
+            assertEquals("Each chunk should start with PLAY", SliceKind.PLAY, chunk.first().kind)
+        }
+    }
 }

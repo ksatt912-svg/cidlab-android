@@ -294,14 +294,18 @@ class CidLabViewModel(application: Application) : AndroidViewModel(application) 
             } catch (_: CancellationException) {
                 _state.update { it.copy(isRendering = false, renderStatusText = "ရပ်လိုက်ပါပြီ") }
             } catch (err: Throwable) {
-                val rootCause = generateSequence(err.cause) { it.cause }.lastOrNull()
-                val detail = listOfNotNull(err.message, rootCause?.message?.takeIf { it != err.message })
+                val chain = generateSequence<Throwable>(err) { it.cause }
+                    .map { t ->
+                        val cls = t.javaClass.simpleName
+                        val msg = t.message?.takeIf { it.isNotBlank() }
+                        if (msg != null) "$cls: $msg" else cls
+                    }
+                    .distinct()
                     .joinToString(" -> ")
-                    .ifBlank { err.javaClass.simpleName }
                 _state.update {
                     it.copy(
                         isRendering = false,
-                        errorText = "Render error: $detail",
+                        errorText = "Render error: $chain",
                         renderStatusText = ""
                     )
                 }
