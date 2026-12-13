@@ -294,10 +294,14 @@ class CidLabViewModel(application: Application) : AndroidViewModel(application) 
             } catch (_: CancellationException) {
                 _state.update { it.copy(isRendering = false, renderStatusText = "ရပ်လိုက်ပါပြီ") }
             } catch (err: Throwable) {
+                val rootCause = generateSequence(err.cause) { it.cause }.lastOrNull()
+                val detail = listOfNotNull(err.message, rootCause?.message?.takeIf { it != err.message })
+                    .joinToString(" -> ")
+                    .ifBlank { err.javaClass.simpleName }
                 _state.update {
                     it.copy(
                         isRendering = false,
-                        errorText = "Render error: ${err.message ?: err.javaClass.simpleName}",
+                        errorText = "Render error: $detail",
                         renderStatusText = ""
                     )
                 }

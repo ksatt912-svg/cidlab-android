@@ -226,7 +226,7 @@ private class VisualPostShaderProgram(
             glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
             glProgram.setFloatsUniform("uResolution", floatArrayOf(frameWidth.toFloat(), frameHeight.toFloat()))
             glProgram.setFloatsUniform("uParams", floatArrayOf(brightness, microGrain, vignette, borderInsetPct))
-            glProgram.setFloatsUniform("uTime", floatArrayOf(timeSeed))
+            glProgram.setFloatsUniform("uTime", floatArrayOf(timeSeed, 0f))
             glProgram.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GlUtil.checkGlError()
@@ -258,7 +258,7 @@ precision mediump float;
 uniform sampler2D uTexSampler;
 uniform vec2 uResolution;
 uniform vec4 uParams; // x=brightness, y=microGrain, z=vignette, w=borderInsetPct
-uniform float uTime;
+uniform vec2 uTime;
 varying vec2 vTexSamplingCoord;
 
 float hash12(vec2 p) {
@@ -295,7 +295,7 @@ void main() {
 
     // Micro-grain
     if (uParams.y > 0.003) {
-        float n = hash12(gl_FragCoord.xy + vec2(uTime * 17.3, uTime * 31.7));
+        float n = hash12(gl_FragCoord.xy + vec2(uTime.x * 17.3, uTime.x * 31.7));
         col = clamp(col + (n - 0.5) * uParams.y, 0.0, 1.0);
     }
 

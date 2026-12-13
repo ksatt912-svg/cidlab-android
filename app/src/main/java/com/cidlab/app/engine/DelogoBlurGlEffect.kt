@@ -39,8 +39,8 @@ private class DelogoBlurShaderProgram(
     private var frameWidth: Int = 1280
     private var frameHeight: Int = 720
 
-    private val rectFloats = FloatArray(DelogoBlurGlEffect.MAX_BOXES * 4)
-    private val paramFloats = FloatArray(DelogoBlurGlEffect.MAX_BOXES * 4)
+    private val boxUniforms = Array(DelogoBlurGlEffect.MAX_BOXES) { floatArrayOf(0f, 0f, 0f, 0f) }
+    private val paramUniforms = Array(DelogoBlurGlEffect.MAX_BOXES) { floatArrayOf(0f, 0f, 0f, 0f) }
 
     init {
         for (i in 0 until DelogoBlurGlEffect.MAX_BOXES) {
@@ -51,15 +51,8 @@ private class DelogoBlurShaderProgram(
                 val x1 = b.x + b.w
                 val y0 = (1.0f - (b.y + b.h)).coerceIn(0f, 1f)
                 val y1 = (1.0f - b.y).coerceIn(0f, 1f)
-                rectFloats[i * 4 + 0] = x0
-                rectFloats[i * 4 + 1] = y0
-                rectFloats[i * 4 + 2] = x1
-                rectFloats[i * 4 + 3] = y1
-
-                paramFloats[i * 4 + 0] = b.mode.id.toFloat()
-                paramFloats[i * 4 + 1] = b.strength
-                paramFloats[i * 4 + 2] = b.feather
-                paramFloats[i * 4 + 3] = 1.0f
+                boxUniforms[i] = floatArrayOf(x0, y0, x1, y1)
+                paramUniforms[i] = floatArrayOf(b.mode.id.toFloat(), b.strength, b.feather, 1.0f)
             }
         }
         try {
@@ -85,9 +78,10 @@ private class DelogoBlurShaderProgram(
             glProgram.use()
             glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
             glProgram.setFloatsUniform("uResolution", floatArrayOf(frameWidth.toFloat(), frameHeight.toFloat()))
-            glProgram.setIntUniform("uBoxCount", boxes.size)
-            glProgram.setFloatsUniform("uBoxes", rectFloats)
-            glProgram.setFloatsUniform("uParams", paramFloats)
+            for (i in 0 until DelogoBlurGlEffect.MAX_BOXES) {
+                glProgram.setFloatsUniform("uBox$i", boxUniforms[i])
+                glProgram.setFloatsUniform("uParam$i", paramUniforms[i])
+            }
             glProgram.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GlUtil.checkGlError()
@@ -119,9 +113,18 @@ void main() {
 precision mediump float;
 uniform sampler2D uTexSampler;
 uniform vec2 uResolution;
-uniform int uBoxCount;
-uniform vec4 uBoxes[6];  // x0, y0, x1, y1 in GL UV
-uniform vec4 uParams[6]; // x=mode(0=delogo,1=blur,2=mosaic), y=strength, z=feather, w=enabled
+uniform vec4 uBox0;
+uniform vec4 uBox1;
+uniform vec4 uBox2;
+uniform vec4 uBox3;
+uniform vec4 uBox4;
+uniform vec4 uBox5;
+uniform vec4 uParam0;
+uniform vec4 uParam1;
+uniform vec4 uParam2;
+uniform vec4 uParam3;
+uniform vec4 uParam4;
+uniform vec4 uParam5;
 varying vec2 vTexSamplingCoord;
 
 vec2 clampUv(vec2 uv) {
@@ -154,7 +157,6 @@ vec3 computeTrueDelogo(vec2 uv, vec4 box, vec2 texel, float strength) {
     float wy = 1.0 / (min(ly, 1.0 - ly) + 0.025);
     vec3 interp = (hBlend * wx + vBlend * wy) / (wx + wy);
 
-    // Subtle multi-tap interior blur for soft texture continuity
     vec2 r = texel * (6.0 + 10.0 * strength);
     vec3 softOrig = texture2D(uTexSampler, clampUv(uv)).rgb * 0.20;
     softOrig += texture2D(uTexSampler, clampUv(uv + vec2(r.x, 0.0))).rgb * 0.20;
@@ -192,41 +194,44 @@ vec3 computeMosaic(vec2 uv, vec2 res, float strength) {
     return texture2D(uTexSampler, clampUv(snapped)).rgb;
 }
 
+vec3 applyBox(vec3 col, vec2 uv, vec4 box, vec4 prm, vec2 texel) {
+    if (prm.w < 0.5) return col;
+    if (uv.x < box.x || uv.x > box.z || uv.y < box.y || uv.y > box.w) return col;
+
+    float mode = prm.x;
+    float strength = prm.y;
+    float feather = prm.z;
+
+    vec3 effectCol;
+    if (mode < 0.5) {
+        effectCol = computeTrueDelogo(uv, box, texel, strength);
+    } else if (mode < 1.5) {
+        effectCol = computeGaussianBlur(uv, texel, strength);
+    } else {
+        effectCol = computeMosaic(uv, uResolution, strength);
+    }
+
+    float bw = max(0.002, box.z - box.x);
+    float bh = max(0.002, box.w - box.y);
+    float nx = min((uv.x - box.x) / bw, (box.z - uv.x) / bw);
+    float ny = min((uv.y - box.y) / bh, (box.w - uv.y) / bh);
+    float edgeDist = min(nx, ny);
+    float mask = (feather > 0.005) ? smoothstep(0.0, feather * 0.5, edgeDist) : 1.0;
+
+    return mix(col, effectCol, mask);
+}
+
 void main() {
     vec2 uv = vTexSamplingCoord;
     vec3 col = texture2D(uTexSampler, clampUv(uv)).rgb;
     vec2 texel = 1.0 / max(uResolution, vec2(1.0));
 
-    for (int i = 0; i < 6; i++) {
-        if (i >= uBoxCount) break;
-        vec4 box = uBoxes[i];
-        vec4 prm = uParams[i];
-        if (prm.w < 0.5) continue;
-
-        if (uv.x >= box.x && uv.x <= box.z && uv.y >= box.y && uv.y <= box.w) {
-            float mode = prm.x;
-            float strength = prm.y;
-            float feather = prm.z;
-
-            vec3 effectCol;
-            if (mode < 0.5) {
-                effectCol = computeTrueDelogo(uv, box, texel, strength);
-            } else if (mode < 1.5) {
-                effectCol = computeGaussianBlur(uv, texel, strength);
-            } else {
-                effectCol = computeMosaic(uv, uResolution, strength);
-            }
-
-            float bw = max(0.002, box.z - box.x);
-            float bh = max(0.002, box.w - box.y);
-            float nx = min((uv.x - box.x) / bw, (box.z - uv.x) / bw);
-            float ny = min((uv.y - box.y) / bh, (box.w - uv.y) / bh);
-            float edgeDist = min(nx, ny);
-            float mask = (feather > 0.005) ? smoothstep(0.0, feather * 0.5, edgeDist) : 1.0;
-
-            col = mix(col, effectCol, mask);
-        }
-    }
+    col = applyBox(col, uv, uBox0, uParam0, texel);
+    col = applyBox(col, uv, uBox1, uParam1, texel);
+    col = applyBox(col, uv, uBox2, uParam2, texel);
+    col = applyBox(col, uv, uBox3, uParam3, texel);
+    col = applyBox(col, uv, uBox4, uParam4, texel);
+    col = applyBox(col, uv, uBox5, uParam5, texel);
 
     gl_FragColor = vec4(col, 1.0);
 }

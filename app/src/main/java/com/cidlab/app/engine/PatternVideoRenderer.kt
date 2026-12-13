@@ -191,6 +191,23 @@ object PatternVideoRenderer {
             )
             val hasPostVisual = !postVisualEffect.isNoOp(targetW, targetH)
 
+            val compositionPostEffects = buildList<Effect> {
+                if (abs(config.contrast) > 0.005f) {
+                    add(Contrast(config.contrast.coerceIn(-0.4f, 0.4f)))
+                }
+                if (abs(config.hueDeg) > 0.2f || abs(config.saturation) > 0.2f) {
+                    add(
+                        HslAdjustment.Builder()
+                            .adjustHue(config.hueDeg.coerceIn(-45f, 45f))
+                            .adjustSaturation(config.saturation.coerceIn(-50f, 50f))
+                            .build()
+                    )
+                }
+                if (hasPostVisual) {
+                    add(postVisualEffect)
+                }
+            }
+
             val editedItems = plan.slices.map { slice ->
                 val freezeJpg = if (slice.kind == SliceKind.FREEZE_ZOOM) freezeFiles[slice.srcStartMs] else null
                 val sliceEffects = buildList<Effect> {
@@ -250,21 +267,6 @@ object PatternVideoRenderer {
                         }
                         add(Presentation.createForWidthAndHeight(targetW, targetH, layout))
                     }
-                    // 6. Color & Texture & Border Post-Effects
-                    if (abs(config.contrast) > 0.005f) {
-                        add(Contrast(config.contrast.coerceIn(-0.4f, 0.4f)))
-                    }
-                    if (abs(config.hueDeg) > 0.2f || abs(config.saturation) > 0.2f) {
-                        add(
-                            HslAdjustment.Builder()
-                                .adjustHue(config.hueDeg.coerceIn(-45f, 45f))
-                                .adjustSaturation(config.saturation.coerceIn(-50f, 50f))
-                                .build()
-                        )
-                    }
-                    if (hasPostVisual) {
-                        add(postVisualEffect)
-                    }
                 }
 
                 if (slice.kind == SliceKind.FREEZE_ZOOM && freezeJpg != null && freezeJpg.exists()) {
@@ -310,7 +312,11 @@ object PatternVideoRenderer {
             }
 
             val sequence = EditedMediaItemSequence.Builder(editedItems).build()
-            val composition = Composition.Builder(listOf(sequence)).build()
+            val compBuilder = Composition.Builder(listOf(sequence))
+            if (compositionPostEffects.isNotEmpty()) {
+                compBuilder.setEffects(Effects(emptyList(), compositionPostEffects))
+            }
+            val composition = compBuilder.build()
 
             onStatus("$label Render လုပ်နေသည်...", 20)
             runTransformer(context, composition, tempMp4) { pct ->
