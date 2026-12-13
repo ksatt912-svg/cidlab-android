@@ -224,7 +224,6 @@ private class VisualPostShaderProgram(
         try {
             glProgram.use()
             glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
-            glProgram.setFloatsUniform("uResolution", floatArrayOf(frameWidth.toFloat(), frameHeight.toFloat()))
             glProgram.setFloatsUniform("uParams", floatArrayOf(brightness, microGrain, vignette, borderInsetPct))
             glProgram.setFloatsUniform("uTime", floatArrayOf(timeSeed, 0f))
             glProgram.bindAttributesAndUniforms()
@@ -256,7 +255,6 @@ void main() {
         private const val FRAGMENT_SHADER = """
 precision mediump float;
 uniform sampler2D uTexSampler;
-uniform vec2 uResolution;
 uniform vec4 uParams; // x=brightness, y=microGrain, z=vignette, w=borderInsetPct
 uniform vec2 uTime;
 varying vec2 vTexSamplingCoord;
@@ -289,7 +287,7 @@ void main() {
     // Vignette
     if (uParams.z > 0.005) {
         float dist = length(uv - 0.5) * 1.414;
-        float vig = 1.0 - uParams.z * pow(dist, 2.0);
+        float vig = 1.0 - uParams.z * (dist * dist);
         col *= clamp(vig, 0.2, 1.0);
     }
 
