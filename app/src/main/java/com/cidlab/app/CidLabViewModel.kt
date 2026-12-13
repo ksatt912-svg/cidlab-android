@@ -1,14 +1,17 @@
 package com.cidlab.app
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.cidlab.app.engine.CidPattern
-import com.cidlab.app.engine.CidPatternCatalog
+import com.cidlab.app.engine.DelogoBox
+import com.cidlab.app.engine.LabConfig
 import com.cidlab.app.engine.PatternVideoRenderer
+import com.cidlab.app.engine.PresetRepository
 import com.cidlab.app.engine.RenderPatternOutput
+import com.cidlab.app.engine.SavedPreset
 import com.cidlab.app.engine.SourceVideoMeta
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -25,38 +28,25 @@ enum class TestWindowOption(val label: String, val maxMs: Long) {
     FULL("Full", Long.MAX_VALUE)
 }
 
-data class CustomPatternDraft(
-    val playSec: Float = 2.9f,
-    val freezeSec: Float = 1.0f,
-    val skipSec: Float = 1.0f,
-    val speed: Float = 1.0f,
-    val freezeZoomEnd: Float = 1.12f,
-    val mirror: Boolean = false,
-    val dynamicCamera: Boolean = false,
-    val colorAndCrop: Boolean = false
-) {
-    fun toPattern(): CidPattern = CidPattern(
-        id = "custom",
-        code = "CUST",
-        title = "Custom: ${"%.1f".format(playSec)}s Play → ${"%.1f".format(freezeSec)}s Freeze → ${"%.1f".format(skipSec)}s Skip",
-        subtitle = "ကိုယ်တိုင်ချိန်ထားသော Pattern",
-        playSourceMs = (playSec * 1000f).toLong().coerceIn(500L, 5000L),
-        freezeMs = (freezeSec * 1000f).toLong().coerceIn(0L, 3000L),
-        skipMs = (skipSec * 1000f).toLong().coerceIn(0L, 5000L),
-        speed = speed.coerceIn(0.70f, 1.30f),
-        freezeZoomStart = 1.0f,
-        freezeZoomEnd = freezeZoomEnd.coerceIn(1.0f, 1.30f),
-        mirrorHorizontal = mirror,
-        dynamicCamera = dynamicCamera,
-        colorAndCrop = colorAndCrop
-    )
+enum class LabTab(val label: String) {
+    DELOGO("Delogo"),
+    CROP_RATIO("Crop & Ratio"),
+    TIMELINE("Timeline"),
+    VISUAL("Visual"),
+    PRESETS("Presets")
 }
 
 data class CidLabUiState(
     val videoMeta: SourceVideoMeta? = null,
+    val previewBitmap: Bitmap? = null,
+    val previewTimeMs: Long = 0L,
     val testWindow: TestWindowOption = TestWindowOption.SEC_60,
-    val selectedPatternIds: Set<String> = setOf(CidPatternCatalog.presets.first().id),
-    val customDraft: CustomPatternDraft = CustomPatternDraft(),
+    val activeTab: LabTab = LabTab.DELOGO,
+    val config: LabConfig = LabConfig(),
+    val activeDelogoId: String? = null,
+    val presets: List<SavedPreset> = emptyList(),
+    val batchPresetIds: Set<String> = emptySet(),
+    val activePresetName: String? = null,
     val isRendering: Boolean = false,
     val renderProgress: Int = 0,
     val renderStatusText: String = "",
@@ -67,10 +57,13 @@ data class CidLabUiState(
 )
 
 class CidLabViewModel(application: Application) : AndroidViewModel(application) {
-    private val _state = MutableStateFlow(CidLabUiState())
+    private val _state = MutableStateFlow(
+        CidLabUiState(presets = PresetRepository.loadAll(application))
+    )
     val state: StateFlow<CidLabUiState> = _state.asStateFlow()
 
     private var renderJob: Job? = null
+    private var previewJob: Job? = null
 
     fun onVideoPicked(uri: Uri) {
         val ctx = getApplication<Application>()
@@ -80,15 +73,38 @@ class CidLabViewModel(application: Application) : AndroidViewModel(application) 
             runCatching {
                 PatternVideoRenderer.probeVideo(ctx, uri, displayName)
             }.onSuccess { meta ->
+                val initialSeek = (meta.durationMs / 4L).coerceAtMost(5_000L)
                 _state.update {
                     it.copy(
                         videoMeta = meta,
+                        previewTimeMs = initialSeek,
                         renderStatusText = "",
                         errorText = if (meta.durationMs <= 0L) "Video duration ဖတ်မရပါ" else null
                     )
                 }
+                if (meta.durationMs > 0L) {
+                    loadPreviewAt(uri, initialSeek)
+                }
             }.onFailure { err ->
                 _state.update { it.copy(errorText = "Video ဖတ်မရပါ: ${err.message}", renderStatusText = "") }
+            }
+        }
+    }
+
+    fun seekPreview(timeMs: Long) {
+        val meta = _state.value.videoMeta ?: return
+        val clamped = timeMs.coerceIn(0L, meta.durationMs.coerceAtLeast(0L))
+        _state.update { it.copy(previewTimeMs = clamped) }
+        loadPreviewAt(meta.uri, clamped)
+    }
+
+    private fun loadPreviewAt(uri: Uri, timeMs: Long) {
+        previewJob?.cancel()
+        val ctx = getApplication<Application>()
+        previewJob = viewModelScope.launch {
+            val bmp = PatternVideoRenderer.extractPreviewFrame(ctx, uri, timeMs)
+            if (bmp != null) {
+                _state.update { it.copy(previewBitmap = bmp) }
             }
         }
     }
@@ -97,61 +113,136 @@ class CidLabViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(testWindow = option) }
     }
 
-    fun togglePattern(id: String) {
+    fun setActiveTab(tab: LabTab) {
+        _state.update { it.copy(activeTab = tab) }
+    }
+
+    fun updateConfig(transform: (LabConfig) -> LabConfig) {
         _state.update { cur ->
-            val next = if (id in cur.selectedPatternIds) {
-                cur.selectedPatternIds - id
+            val updated = transform(cur.config)
+            val validActiveId = if (updated.delogoBoxes.any { it.id == cur.activeDelogoId }) {
+                cur.activeDelogoId
             } else {
-                cur.selectedPatternIds + id
+                updated.delogoBoxes.firstOrNull()?.id
             }
-            cur.copy(selectedPatternIds = next)
+            cur.copy(config = updated, activeDelogoId = validActiveId)
         }
     }
 
-    fun selectPresetGroup(ids: Set<String>) {
-        _state.update { it.copy(selectedPatternIds = ids) }
+    fun selectDelogoBox(id: String) {
+        _state.update { it.copy(activeDelogoId = id) }
     }
 
-    fun updateCustomDraft(transform: (CustomPatternDraft) -> CustomPatternDraft) {
-        _state.update { it.copy(customDraft = transform(it.customDraft)) }
+    fun addDelogoBox(template: DelogoBox = DelogoBox()) {
+        _state.update { cur ->
+            if (cur.config.delogoBoxes.size >= 6) {
+                return@update cur.copy(errorText = "Delogo box အများဆုံး 6 ခုအထိ ထည့်နိုင်ပါတယ်")
+            }
+            val box = template.clamped()
+            cur.copy(
+                config = cur.config.copy(delogoBoxes = cur.config.delogoBoxes + box),
+                activeDelogoId = box.id,
+                errorText = null
+            )
+        }
     }
 
-    fun startBatchRender() {
-        val current = _state.value
-        val meta = current.videoMeta ?: run {
+    fun updateDelogoBox(id: String, transform: (DelogoBox) -> DelogoBox) {
+        _state.update { cur ->
+            val nextBoxes = cur.config.delogoBoxes.map { b ->
+                if (b.id == id) transform(b).clamped() else b
+            }
+            cur.copy(config = cur.config.copy(delogoBoxes = nextBoxes))
+        }
+    }
+
+    fun removeDelogoBox(id: String) {
+        _state.update { cur ->
+            val nextBoxes = cur.config.delogoBoxes.filterNot { it.id == id }
+            val nextActive = if (cur.activeDelogoId == id) nextBoxes.firstOrNull()?.id else cur.activeDelogoId
+            cur.copy(config = cur.config.copy(delogoBoxes = nextBoxes), activeDelogoId = nextActive)
+        }
+    }
+
+    fun savePreset(name: String) {
+        val ctx = getApplication<Application>()
+        val saved = PresetRepository.saveUserPreset(ctx, name, _state.value.config)
+        _state.update {
+            it.copy(
+                presets = PresetRepository.loadAll(ctx),
+                activePresetName = saved.name,
+                renderStatusText = "Preset '${saved.name}' သိမ်းပြီးပါပြီ"
+            )
+        }
+    }
+
+    fun loadPreset(preset: SavedPreset) {
+        _state.update {
+            it.copy(
+                config = preset.config,
+                activeDelogoId = preset.config.delogoBoxes.firstOrNull()?.id,
+                activePresetName = preset.name,
+                renderStatusText = "Preset '${preset.name}' တင်ပြီးပါပြီ"
+            )
+        }
+    }
+
+    fun deletePreset(preset: SavedPreset) {
+        if (preset.isBuiltIn) return
+        val ctx = getApplication<Application>()
+        PresetRepository.deleteUserPreset(ctx, preset.id)
+        _state.update {
+            it.copy(
+                presets = PresetRepository.loadAll(ctx),
+                batchPresetIds = it.batchPresetIds - preset.id
+            )
+        }
+    }
+
+    fun toggleBatchPreset(id: String) {
+        _state.update { cur ->
+            val next = if (id in cur.batchPresetIds) cur.batchPresetIds - id else cur.batchPresetIds + id
+            cur.copy(batchPresetIds = next)
+        }
+    }
+
+    fun renderCurrentConfig() {
+        val cur = _state.value
+        val meta = cur.videoMeta ?: run {
             _state.update { it.copy(errorText = "အရင်ဆုံး ဗီဒီယိုတစ်ပုဒ် ရွေးပေးပါ") }
             return
         }
-        val patterns = CidPatternCatalog.presets.filter { it.id in current.selectedPatternIds }
-        if (patterns.isEmpty()) {
-            _state.update { it.copy(errorText = "အနည်းဆုံး Pattern တစ်ခု ရွေးပေးပါ") }
-            return
-        }
-        runPatterns(meta, patterns, current.testWindow.maxMs)
+        val label = cur.activePresetName ?: "MANUAL"
+        runJobBatch(meta, listOf(label to cur.config), cur.testWindow.maxMs)
     }
 
-    fun startCustomRender() {
-        val current = _state.value
-        val meta = current.videoMeta ?: run {
+    fun renderSelectedBatchPresets() {
+        val cur = _state.value
+        val meta = cur.videoMeta ?: run {
             _state.update { it.copy(errorText = "အရင်ဆုံး ဗီဒီယိုတစ်ပုဒ် ရွေးပေးပါ") }
             return
         }
-        runPatterns(meta, listOf(current.customDraft.toPattern()), current.testWindow.maxMs)
+        val chosen = cur.presets.filter { it.id in cur.batchPresetIds }.map { it.name to it.config }
+        if (chosen.isEmpty()) {
+            _state.update { it.copy(errorText = "Batch ထုတ်ဖို့ Preset အနည်းဆုံး ၁ ခု ရွေးပေးပါ") }
+            return
+        }
+        runJobBatch(meta, chosen, cur.testWindow.maxMs)
     }
 
     fun cancelRender() {
         renderJob?.cancel()
         renderJob = null
         _state.update {
-            it.copy(
-                isRendering = false,
-                renderProgress = 0,
-                renderStatusText = "ရပ်လိုက်ပါပြီ"
-            )
+            it.copy(isRendering = false, renderProgress = 0, renderStatusText = "ရပ်လိုက်ပါပြီ")
         }
     }
 
-    private fun runPatterns(meta: SourceVideoMeta, patterns: List<CidPattern>, maxWindowMs: Long) {
+    private fun runJobBatch(
+        meta: SourceVideoMeta,
+        items: List<Pair<String, LabConfig>>,
+        maxWindowMs: Long
+    ) {
         if (renderJob?.isActive == true) return
         val ctx = getApplication<Application>()
         renderJob = viewModelScope.launch {
@@ -160,30 +251,31 @@ class CidLabViewModel(application: Application) : AndroidViewModel(application) 
                     isRendering = true,
                     errorText = null,
                     batchIndex = 0,
-                    batchTotal = patterns.size,
+                    batchTotal = items.size,
                     renderProgress = 0,
                     renderStatusText = "စတင်နေသည်..."
                 )
             }
             try {
-                patterns.forEachIndexed { idx, pattern ->
+                items.forEachIndexed { idx, (label, cfg) ->
                     _state.update {
                         it.copy(
                             batchIndex = idx + 1,
                             renderProgress = 0,
-                            renderStatusText = "[${idx + 1}/${patterns.size}] ${pattern.code} စတင်နေသည်..."
+                            renderStatusText = "[${idx + 1}/${items.size}] $label စတင်နေသည်..."
                         )
                     }
-                    val result = PatternVideoRenderer.renderPattern(
+                    val result = PatternVideoRenderer.renderConfig(
                         context = ctx,
                         meta = meta,
-                        pattern = pattern,
+                        config = cfg,
+                        label = label,
                         maxSourceWindowMs = maxWindowMs,
                         onStatus = { msg, pct ->
                             _state.update {
                                 it.copy(
                                     renderProgress = pct,
-                                    renderStatusText = "[${idx + 1}/${patterns.size}] $msg"
+                                    renderStatusText = "[${idx + 1}/${items.size}] $msg"
                                 )
                             }
                         }
@@ -196,7 +288,7 @@ class CidLabViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         isRendering = false,
                         renderProgress = 100,
-                        renderStatusText = "အားလုံးပြီးပါပြီ (${patterns.size} ခု) — Movies/CIDLab ထဲ သိမ်းပြီး"
+                        renderStatusText = "အားလုံးပြီးပါပြီ (${items.size} ခု) — Movies/CIDLab ထဲ သိမ်းပြီး"
                     )
                 }
             } catch (_: CancellationException) {

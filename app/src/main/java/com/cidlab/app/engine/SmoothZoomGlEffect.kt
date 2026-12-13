@@ -29,9 +29,9 @@ class SmoothZoomGlEffect(
             zoomEnd = zoomEnd.coerceIn(1.0f, 1.45f),
             durationUs = durationUs.coerceAtLeast(100_000L),
             anchorX = anchorX.coerceIn(0.20f, 0.80f),
-            tiltDeg = tiltDeg.coerceIn(-2.5f, 2.5f),
+            tiltDeg = tiltDeg.coerceIn(-6.0f, 6.0f),
             anchorY = anchorY.coerceIn(0.20f, 0.80f),
-            panDriftX = panDriftX.coerceIn(-0.04f, 0.04f)
+            panDriftX = panDriftX.coerceIn(-0.06f, 0.06f)
         )
     }
 
@@ -61,7 +61,11 @@ private class SmoothZoomShaderProgram(
     private var frameWidth: Int = 1280
     private var frameHeight: Int = 720
     private val tiltRad: Float = Math.toRadians(tiltDeg.toDouble()).toFloat()
-    private val safetyScale: Float = if (kotlin.math.abs(tiltDeg) > 0.05f) 1.032f else 1.0f
+    private val safetyScale: Float = if (kotlin.math.abs(tiltDeg) > 0.05f) {
+        1.0f + kotlin.math.abs(kotlin.math.sin(tiltRad.toDouble()).toFloat()) * 1.65f
+    } else {
+        1.0f
+    }
 
     init {
         try {

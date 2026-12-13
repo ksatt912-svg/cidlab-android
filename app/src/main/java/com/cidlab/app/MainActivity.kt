@@ -8,10 +8,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -28,13 +26,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -48,10 +46,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -70,9 +71,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.cidlab.app.engine.CidPattern
-import com.cidlab.app.engine.CidPatternCatalog
+import com.cidlab.app.engine.AspectRatioOption
+import com.cidlab.app.engine.CropMargins
+import com.cidlab.app.engine.DelogoBox
+import com.cidlab.app.engine.DelogoMode
+import com.cidlab.app.engine.FreezeDirection
+import com.cidlab.app.engine.LabConfig
+import com.cidlab.app.engine.PatternVideoRenderer
+import com.cidlab.app.engine.RatioFitMode
 import com.cidlab.app.engine.RenderPatternOutput
+import com.cidlab.app.engine.SavedPreset
+import kotlin.math.roundToInt
 
 private val BgDark = Color(0xFF0D1117)
 private val CardDark = Color(0xFF161B22)
@@ -102,12 +111,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CidLabScreen(vm: CidLabViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var showCustom by remember { mutableStateOf(false) }
 
     val videoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -120,7 +127,8 @@ fun CidLabScreen(vm: CidLabViewModel = viewModel()) {
         bottomBar = {
             BottomActionBar(
                 state = state,
-                onStartBatch = { vm.startBatchRender() },
+                onExportManual = { vm.renderCurrentConfig() },
+                onExportBatch = { vm.renderSelectedBatchPresets() },
                 onCancel = { vm.cancelRender() }
             )
         }
@@ -129,26 +137,32 @@ fun CidLabScreen(vm: CidLabViewModel = viewModel()) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Column(modifier = Modifier.padding(bottom = 4.dp)) {
-                    Text(
-                        text = "CID Test Lab",
-                        color = TextPrimary,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Video-only Anti-CID Pattern Tester (TTS မပါ • Audio Mute)",
-                        color = TextSecondary,
-                        fontSize = 13.sp
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("CID Test Lab v2", color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text("Manual Anti-CID • Delogo • Crop & Preset Lab", color = TextSecondary, fontSize = 12.sp)
+                    }
+                    Button(
+                        onClick = { videoPicker.launch("video/*") },
+                        enabled = !state.isRendering,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Movie, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (state.videoMeta == null) "Video ရွေး" else "ပြောင်း", fontSize = 12.sp)
+                    }
                 }
             }
 
-            // Step 1: Video Picker & Test Window
+            // Interactive Video Preview + Seekbar + Test Window
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = CardDark),
@@ -156,59 +170,67 @@ fun CidLabScreen(vm: CidLabViewModel = viewModel()) {
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val meta = state.videoMeta
+                        if (meta != null) {
+                            InteractiveVideoPreview(
+                                bitmap = state.previewBitmap,
+                                videoWidth = meta.width,
+                                videoHeight = meta.height,
+                                delogoBoxes = state.config.delogoBoxes,
+                                activeDelogoId = state.activeDelogoId,
+                                cropMargins = state.config.cropMargins,
+                                cropInteractive = state.activeTab == LabTab.CROP_RATIO,
+                                mirrorHorizontal = state.config.mirrorHorizontal,
+                                onSelectDelogo = { vm.selectDelogoBox(it) },
+                                onUpdateDelogo = { id, fn -> vm.updateDelogoBox(id, fn) },
+                                onUpdateCrop = { fn -> vm.updateConfig { it.copy(cropMargins = fn(it.cropMargins)) } }
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Preview @ ${formatMs(state.previewTimeMs)} / ${formatMs(meta.durationMs)}",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                                val (outW, outH) = PatternVideoRenderer.computeTargetDimensions(meta, state.config)
+                                Text(
+                                    text = "Out: ${outW}x${outH}",
+                                    color = AccentAmber,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Slider(
+                                value = state.previewTimeMs.toFloat(),
+                                onValueChange = { vm.seekPreview(it.toLong()) },
+                                valueRange = 0f..meta.durationMs.coerceAtLeast(100L).toFloat(),
+                                enabled = !state.isRendering
+                            )
+                        } else {
+                            Text(
+                                text = "အပေါ်က 'Video ရွေး' ခလုတ်နှိပ်ပြီး စမ်းမယ့်ဗီဒီယို ထည့်ပါ (Preview ပေါ်မှာ Delogo နဲ့ Crop လက်နဲ့ဆွဲချိန်နိုင်ပါတယ်)။",
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Movie, contentDescription = null, tint = AccentAmber)
-                                Spacer(Modifier.width(8.dp))
-                                Text("၁။ စမ်းမယ့် ဗီဒီယို ရွေးပါ", color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                            }
-                            Button(
-                                onClick = { videoPicker.launch("video/*") },
-                                enabled = !state.isRendering,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                            ) {
-                                Text(if (state.videoMeta == null) "ဗီဒီယို ရွေးမယ်" else "ပြောင်းရွေးမယ်", fontSize = 13.sp)
-                            }
-                        }
-
-                        state.videoMeta?.let { meta ->
-                            Surface(
-                                color = Color(0xFF1F2630),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Text(
-                                        text = meta.displayName,
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "အရှည်: ${formatMs(meta.durationMs)} • ${meta.width}x${meta.height} (Export 720p max)",
-                                        color = TextSecondary,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                            }
-                        }
-
-                        Text("စမ်းမယ့် အပိုင်းအရှည် (မြန်မြန်စမ်းချင်ရင် 30s/60s ရွေးပါ):", color = TextSecondary, fontSize = 12.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Test:", color = TextSecondary, fontSize = 11.sp)
                             TestWindowOption.entries.forEach { opt ->
                                 FilterChip(
                                     selected = state.testWindow == opt,
                                     onClick = { vm.setTestWindow(opt) },
                                     enabled = !state.isRendering,
-                                    label = { Text(opt.label, fontSize = 12.sp) },
+                                    label = { Text(opt.label, fontSize = 11.sp) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = AccentAmber,
                                         selectedLabelColor = Color.Black
@@ -220,7 +242,6 @@ fun CidLabScreen(vm: CidLabViewModel = viewModel()) {
                 }
             }
 
-            // Error banner
             if (!state.errorText.isNullOrBlank()) {
                 item {
                     Surface(
@@ -232,24 +253,24 @@ fun CidLabScreen(vm: CidLabViewModel = viewModel()) {
                         Text(
                             text = state.errorText.orEmpty(),
                             color = Color(0xFFFCA5A5),
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(12.dp)
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(10.dp)
                         )
                     }
                 }
             }
 
-            // Completed Exports (if any)
+            // Completed Exports
             if (state.outputs.isNotEmpty()) {
                 item {
                     Text(
-                        text = "ထုတ်ပြီးသား ဗီဒီယိုများ (${state.outputs.size}) — Movies/CIDLab",
+                        text = "ထုတ်ပြီးသား (${state.outputs.size}) — Movies/CIDLab",
                         color = AccentGreen,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp
+                        fontSize = 13.sp
                     )
                 }
-                items(state.outputs, key = { "${it.pattern.code}_${it.savedRelativePath}" }) { out ->
+                items(state.outputs, key = { "${it.label}_${it.savedRelativePath}" }) { out ->
                     ExportResultCard(
                         output = out,
                         onPlay = {
@@ -265,154 +286,471 @@ fun CidLabScreen(vm: CidLabViewModel = viewModel()) {
                                 putExtra(Intent.EXTRA_STREAM, out.galleryUri)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                            runCatching { context.startActivity(Intent.createChooser(intent, "Share ${out.pattern.code}")) }
+                            runCatching { context.startActivity(Intent.createChooser(intent, "Share ${out.label}")) }
                         }
                     )
                 }
             }
 
-            // Step 2: Pattern Selection Header + Quick Group Buttons
+            // Tab Strip
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "၂။ စမ်းမယ့် Pattern တွေ ရွေးပါ (${state.selectedPatternIds.size}/${CidPatternCatalog.presets.size})",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        QuickSelectButton("P01 တစ်ခုတည်း", !state.isRendering) {
-                            vm.selectPresetGroup(setOf(CidPatternCatalog.presets.first().id))
-                        }
-                        QuickSelectButton("Top 5 (P01–P05)", !state.isRendering) {
-                            vm.selectPresetGroup(CidPatternCatalog.presets.take(5).map { it.id }.toSet())
-                        }
-                        QuickSelectButton("Speed များ (P06–P08,P12)", !state.isRendering) {
-                            vm.selectPresetGroup(setOf("p06_slow085", "p07_slow075", "p08_fast112", "p12_alt_speed"))
-                        }
-                        QuickSelectButton("အကုန်ရွေး", !state.isRendering) {
-                            vm.selectPresetGroup(CidPatternCatalog.presets.map { it.id }.toSet())
-                        }
-                        QuickSelectButton("Clear", !state.isRendering) {
-                            vm.selectPresetGroup(emptySet())
-                        }
+                ScrollableTabRow(
+                    selectedTabIndex = state.activeTab.ordinal,
+                    containerColor = CardDark,
+                    contentColor = AccentAmber,
+                    edgePadding = 4.dp
+                ) {
+                    LabTab.entries.forEach { tab ->
+                        Tab(
+                            selected = state.activeTab == tab,
+                            onClick = { vm.setActiveTab(tab) },
+                            text = {
+                                Text(
+                                    text = if (tab == LabTab.DELOGO && state.config.delogoBoxes.isNotEmpty()) {
+                                        "${tab.label} (${state.config.delogoBoxes.size})"
+                                    } else {
+                                        tab.label
+                                    },
+                                    fontSize = 13.sp,
+                                    fontWeight = if (state.activeTab == tab) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        )
                     }
                 }
             }
 
-            // Pattern Preset List
-            items(CidPatternCatalog.presets, key = { it.id }) { pattern ->
-                val checked = pattern.id in state.selectedPatternIds
-                PatternCard(
-                    pattern = pattern,
-                    checked = checked,
-                    enabled = !state.isRendering,
-                    onToggle = { vm.togglePattern(pattern.id) }
-                )
-            }
-
-            // Custom Pattern Builder
+            // Active Tab Content
             item {
-                CustomPatternCard(
-                    expanded = showCustom,
-                    onToggleExpand = { showCustom = !showCustom },
-                    draft = state.customDraft,
-                    enabled = !state.isRendering,
-                    onDraftChange = { vm.updateCustomDraft(it) },
-                    onRenderCustom = { vm.startCustomRender() }
-                )
+                when (state.activeTab) {
+                    LabTab.DELOGO -> DelogoTabSection(
+                        boxes = state.config.delogoBoxes,
+                        activeId = state.activeDelogoId,
+                        enabled = !state.isRendering,
+                        onAdd = { vm.addDelogoBox(it) },
+                        onSelect = { vm.selectDelogoBox(it) },
+                        onUpdate = { id, fn -> vm.updateDelogoBox(id, fn) },
+                        onRemove = { vm.removeDelogoBox(it) }
+                    )
+                    LabTab.CROP_RATIO -> CropRatioTabSection(
+                        config = state.config,
+                        enabled = !state.isRendering,
+                        onUpdate = { vm.updateConfig(it) }
+                    )
+                    LabTab.TIMELINE -> TimelineTabSection(
+                        config = state.config,
+                        enabled = !state.isRendering,
+                        onUpdate = { vm.updateConfig(it) }
+                    )
+                    LabTab.VISUAL -> VisualTabSection(
+                        config = state.config,
+                        enabled = !state.isRendering,
+                        onUpdate = { vm.updateConfig(it) }
+                    )
+                    LabTab.PRESETS -> PresetsTabSection(
+                        presets = state.presets,
+                        batchIds = state.batchPresetIds,
+                        enabled = !state.isRendering,
+                        onSave = { vm.savePreset(it) },
+                        onLoad = { vm.loadPreset(it) },
+                        onDelete = { vm.deletePreset(it) },
+                        onToggleBatch = { vm.toggleBatchPreset(it) }
+                    )
+                }
             }
 
-            item { Spacer(Modifier.height(16.dp)) }
+            item { Spacer(Modifier.height(12.dp)) }
         }
-    }
-}
-
-@Composable
-private fun QuickSelectButton(label: String, enabled: Boolean, onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        enabled = enabled,
-        border = BorderStroke(1.dp, BorderDark),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-        modifier = Modifier.height(32.dp)
-    ) {
-        Text(label, color = TextPrimary, fontSize = 11.sp)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PatternCard(
-    pattern: CidPattern,
-    checked: Boolean,
+private fun DelogoTabSection(
+    boxes: List<DelogoBox>,
+    activeId: String?,
     enabled: Boolean,
-    onToggle: () -> Unit
+    onAdd: (DelogoBox) -> Unit,
+    onSelect: (String) -> Unit,
+    onUpdate: (String, (DelogoBox) -> DelogoBox) -> Unit,
+    onRemove: (String) -> Unit
 ) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (checked) Color(0xFF1C232E) else CardDark
-        ),
-        border = BorderStroke(1.dp, if (checked) AccentAmber else BorderDark),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onToggle)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.Top
+    SectionCard("Delogo Blur (Logo / Watermark / စာတန်း ဖျောက်ရန်)") {
+        Text(
+            text = "Preview ပုံပေါ်မှာ လက်နဲ့ ဆွဲရွှေ့ / အဝိုင်းလေးကနေ ချဲ့ချုံ့နိုင်သလို အောက်က slider နဲ့လည်း ချိန်လို့ရပါတယ်။",
+            color = TextSecondary,
+            fontSize = 11.sp
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Checkbox(
-                checked = checked,
-                onCheckedChange = { if (enabled) onToggle() },
-                colors = CheckboxDefaults.colors(checkedColor = AccentAmber, checkmarkColor = Color.Black)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        color = if (checked) AccentAmber else Color(0xFF2B323C),
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = pattern.code,
-                            color = if (checked) Color.Black else TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            SmallActionButton("+ Box ထည့်", enabled) {
+                onAdd(DelogoBox(x = 0.06f, y = 0.06f, w = 0.26f, h = 0.12f))
+            }
+            SmallActionButton("+ Top-Right", enabled) {
+                onAdd(DelogoBox(x = 0.70f, y = 0.05f, w = 0.25f, h = 0.12f))
+            }
+            SmallActionButton("+ Bottom-Sub", enabled) {
+                onAdd(DelogoBox(x = 0.10f, y = 0.78f, w = 0.80f, h = 0.14f, mode = DelogoMode.GAUSSIAN_BLUR))
+            }
+            SmallActionButton("+ Bottom-Right", enabled) {
+                onAdd(DelogoBox(x = 0.70f, y = 0.82f, w = 0.25f, h = 0.12f))
+            }
+        }
+
+        if (boxes.isEmpty()) {
+            Text("Delogo Box မထည့်ရသေးပါ — အပေါ်က ခလုတ်တစ်ခုခု နှိပ်ထည့်ပါ။", color = TextSecondary, fontSize = 12.sp)
+        } else {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                boxes.forEachIndexed { idx, box ->
+                    FilterChip(
+                        selected = box.id == activeId,
+                        onClick = { onSelect(box.id) },
+                        label = { Text("Box ${idx + 1}: ${box.mode.label}", fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentAmber,
+                            selectedLabelColor = Color.Black
                         )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = pattern.title,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
                     )
                 }
-                Spacer(Modifier.height(3.dp))
-                Text(text = pattern.subtitle, color = TextSecondary, fontSize = 12.sp)
-                Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            }
+
+            val active = boxes.firstOrNull { it.id == activeId } ?: boxes.first()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Mode ရွေးပါ:", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = { onRemove(active.id) }, enabled = enabled) {
+                    Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("ဖျက်မယ်", color = Color(0xFFEF4444), fontSize = 12.sp)
+                }
+            }
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                DelogoMode.entries.forEach { m ->
+                    FilterChip(
+                        selected = active.mode == m,
+                        onClick = { onUpdate(active.id) { it.copy(mode = m) } },
+                        enabled = enabled,
+                        label = { Text(m.label, fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentAmber,
+                            selectedLabelColor = Color.Black
+                        )
+                    )
+                }
+            }
+
+            SliderRow("Strength (အား)", "${(active.strength * 100).roundToInt()}%", active.strength, 0.1f..1.0f, enabled) { v ->
+                onUpdate(active.id) { it.copy(strength = v) }
+            }
+            SliderRow("Edge Softness (ဘောင်ချော)", "${(active.feather * 100).roundToInt()}%", active.feather, 0.0f..0.5f, enabled) { v ->
+                onUpdate(active.id) { it.copy(feather = v) }
+            }
+            SliderRow("X (ဘယ်↔ညာ)", "${(active.x * 100).roundToInt()}%", active.x, 0.0f..0.95f, enabled) { v ->
+                onUpdate(active.id) { it.copy(x = v) }
+            }
+            SliderRow("Y (အပေါ်↔အောက်)", "${(active.y * 100).roundToInt()}%", active.y, 0.0f..0.95f, enabled) { v ->
+                onUpdate(active.id) { it.copy(y = v) }
+            }
+            SliderRow("Width (အကျယ်)", "${(active.w * 100).roundToInt()}%", active.w, 0.04f..0.95f, enabled) { v ->
+                onUpdate(active.id) { it.copy(w = v) }
+            }
+            SliderRow("Height (အမြင့်)", "${(active.h * 100).roundToInt()}%", active.h, 0.04f..0.95f, enabled) { v ->
+                onUpdate(active.id) { it.copy(h = v) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CropRatioTabSection(
+    config: LabConfig,
+    enabled: Boolean,
+    onUpdate: ((LabConfig) -> LabConfig) -> Unit
+) {
+    SectionCard("Manual Crop & Aspect Ratio") {
+        Text("Output Aspect Ratio:", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            AspectRatioOption.entries.forEach { r ->
+                FilterChip(
+                    selected = config.aspectRatio == r,
+                    onClick = { onUpdate { it.copy(aspectRatio = r) } },
+                    enabled = enabled,
+                    label = { Text(r.label, fontSize = 11.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AccentAmber,
+                        selectedLabelColor = Color.Black
+                    )
+                )
+            }
+        }
+
+        if (config.aspectRatio == AspectRatioOption.CUSTOM) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SliderRow("Ratio W", "${config.customRatioW.roundToInt()}", config.customRatioW, 1f..21f, enabled, Modifier.weight(1f)) { v ->
+                    onUpdate { it.copy(customRatioW = v.roundToInt().toFloat().coerceAtLeast(1f)) }
+                }
+                SliderRow("Ratio H", "${config.customRatioH.roundToInt()}", config.customRatioH, 1f..21f, enabled, Modifier.weight(1f)) { v ->
+                    onUpdate { it.copy(customRatioH = v.roundToInt().toFloat().coerceAtLeast(1f)) }
+                }
+            }
+        }
+
+        if (config.aspectRatio != AspectRatioOption.ORIGINAL) {
+            Text("Ratio မကိုက်ရင် ဖြည့်နည်း (Fit Mode):", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RatioFitMode.entries.forEach { m ->
+                    FilterChip(
+                        selected = config.fitMode == m,
+                        onClick = { onUpdate { it.copy(fitMode = m) } },
+                        enabled = enabled,
+                        label = { Text(m.label, fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentAmber,
+                            selectedLabelColor = Color.Black
+                        )
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Manual Crop Margins (Preview ဘောင်ဆွဲ၍လည်း ဖြတ်နိုင်)", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            TextButton(
+                onClick = { onUpdate { it.copy(cropMargins = CropMargins()) } },
+                enabled = enabled && !config.cropMargins.isZero
+            ) {
+                Text("Reset", fontSize = 11.sp)
+            }
+        }
+
+        val c = config.cropMargins
+        SliderRow("Left ဖြတ်", "${(c.left * 100).roundToInt()}%", c.left, 0f..0.40f, enabled) { v ->
+            onUpdate { it.copy(cropMargins = it.cropMargins.copy(left = v).clamped()) }
+        }
+        SliderRow("Right ဖြတ်", "${(c.right * 100).roundToInt()}%", c.right, 0f..0.40f, enabled) { v ->
+            onUpdate { it.copy(cropMargins = it.cropMargins.copy(right = v).clamped()) }
+        }
+        SliderRow("Top ဖြတ်", "${(c.top * 100).roundToInt()}%", c.top, 0f..0.40f, enabled) { v ->
+            onUpdate { it.copy(cropMargins = it.cropMargins.copy(top = v).clamped()) }
+        }
+        SliderRow("Bottom ဖြတ်", "${(c.bottom * 100).roundToInt()}%", c.bottom, 0f..0.40f, enabled) { v ->
+            onUpdate { it.copy(cropMargins = it.cropMargins.copy(bottom = v).clamped()) }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TimelineTabSection(
+    config: LabConfig,
+    enabled: Boolean,
+    onUpdate: ((LabConfig) -> LabConfig) -> Unit
+) {
+    SectionCard("Play / Freeze-Zoom / Skip / Speed") {
+        SliderRow("Play အရှည်", "${"%.1f".format(config.playSec)}s", config.playSec, 0.5f..6.0f, enabled) { v ->
+            onUpdate { it.copy(playSec = ((v * 10f).roundToInt() / 10f)) }
+        }
+        ToggleRow("Output Time နဲ့ တိုင်းမယ် (Speed ပြောင်းလည်း Play အရှည်မပြောင်း)", config.playIsOutputTime, enabled) { b ->
+            onUpdate { it.copy(playIsOutputTime = b) }
+        }
+
+        SliderRow("Freeze-Zoom အရှည်", "${"%.1f".format(config.freezeSec)}s", config.freezeSec, 0.0f..3.0f, enabled) { v ->
+            onUpdate { it.copy(freezeSec = ((v * 10f).roundToInt() / 10f)) }
+        }
+        if (config.freezeSec >= 0.15f) {
+            SliderRow("Freeze Zoom Start", "${"%.2f".format(config.freezeZoomStart)}x", config.freezeZoomStart, 1.00f..1.30f, enabled) { v ->
+                onUpdate { it.copy(freezeZoomStart = ((v * 20f).roundToInt() / 20f)) }
+            }
+            SliderRow("Freeze Zoom End", "${"%.2f".format(config.freezeZoomEnd)}x", config.freezeZoomEnd, 1.00f..1.40f, enabled) { v ->
+                onUpdate { it.copy(freezeZoomEnd = ((v * 20f).roundToInt() / 20f)) }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FreezeDirection.entries.forEach { d ->
+                    FilterChip(
+                        selected = config.freezeDirection == d,
+                        onClick = { onUpdate { it.copy(freezeDirection = d) } },
+                        enabled = enabled,
+                        label = { Text(d.label, fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentAmber,
+                            selectedLabelColor = Color.Black
+                        )
+                    )
+                }
+            }
+        }
+
+        SliderRow("Frame Skip (ကျော်ချိန်)", "${"%.1f".format(config.skipSec)}s", config.skipSec, 0.0f..4.0f, enabled) { v ->
+            onUpdate { it.copy(skipSec = ((v * 10f).roundToInt() / 10f)) }
+        }
+
+        SliderRow("Speed A", "${"%.2f".format(config.speed)}x", config.speed, 0.70f..1.40f, enabled) { v ->
+            onUpdate { it.copy(speed = ((v * 20f).roundToInt() / 20f)) }
+        }
+        ToggleRow("Alternate Speed (Clip တိုင်း A / B တစ်လှည့်စီ)", config.alternateSpeedEnabled, enabled) { b ->
+            onUpdate { it.copy(alternateSpeedEnabled = b) }
+        }
+        if (config.alternateSpeedEnabled) {
+            SliderRow("Speed B", "${"%.2f".format(config.alternateSpeed)}x", config.alternateSpeed, 0.70f..1.40f, enabled) { v ->
+                onUpdate { it.copy(alternateSpeed = ((v * 20f).roundToInt() / 20f)) }
+            }
+        }
+        SliderRow("Random Jitter (အချိန်အတိုးအလျှော့)", "±${config.randomJitterPct}%", config.randomJitterPct.toFloat(), 0f..35f, enabled) { v ->
+            onUpdate { it.copy(randomJitterPct = v.roundToInt()) }
+        }
+    }
+}
+
+@Composable
+private fun VisualTabSection(
+    config: LabConfig,
+    enabled: Boolean,
+    onUpdate: ((LabConfig) -> LabConfig) -> Unit
+) {
+    SectionCard("Camera, Color, Grain & Border") {
+        ToggleRow("Horizontal Mirror (ဘယ်ညာလှန်)", config.mirrorHorizontal, enabled) { b ->
+            onUpdate { it.copy(mirrorHorizontal = b) }
+        }
+        ToggleRow("Dynamic Camera (Zoom / Pan / Drift)", config.dynamicCamera, enabled) { b ->
+            onUpdate { it.copy(dynamicCamera = b) }
+        }
+        ToggleRow("Alternate Micro-Tilt (±0.9°)", config.alternateTilt, enabled) { b ->
+            onUpdate { it.copy(alternateTilt = b) }
+        }
+        SliderRow("Rotation (စောင်း)", "${"%.1f".format(config.rotationDeg)}°", config.rotationDeg, -5f..5f, enabled) { v ->
+            onUpdate { it.copy(rotationDeg = ((v * 10f).roundToInt() / 10f)) }
+        }
+        SliderRow("Brightness (အလင်း)", "${(config.brightness * 100).roundToInt()}%", config.brightness, -0.25f..0.25f, enabled) { v ->
+            onUpdate { it.copy(brightness = v) }
+        }
+        SliderRow("Contrast (အရောင်အလင်းအမှောင်)", "${(config.contrast * 100).roundToInt()}%", config.contrast, -0.25f..0.25f, enabled) { v ->
+            onUpdate { it.copy(contrast = v) }
+        }
+        SliderRow("Saturation (အရောင်စို)", "${config.saturation.roundToInt()}", config.saturation, -35f..35f, enabled) { v ->
+            onUpdate { it.copy(saturation = v) }
+        }
+        SliderRow("Hue Shift (အရောင်တန်)", "${config.hueDeg.roundToInt()}°", config.hueDeg, -25f..25f, enabled) { v ->
+            onUpdate { it.copy(hueDeg = v) }
+        }
+        SliderRow("Micro-Grain (Texture)", "${(config.microGrain * 100).roundToInt()}%", config.microGrain, 0f..0.10f, enabled) { v ->
+            onUpdate { it.copy(microGrain = v) }
+        }
+        SliderRow("Vignette (ထောင့်မှောင်)", "${(config.vignette * 100).roundToInt()}%", config.vignette, 0f..0.75f, enabled) { v ->
+            onUpdate { it.copy(vignette = v) }
+        }
+        SliderRow("Border Frame Inset", "${(config.borderInsetPct * 100).roundToInt()}%", config.borderInsetPct, 0f..0.12f, enabled) { v ->
+            onUpdate { it.copy(borderInsetPct = v) }
+        }
+    }
+}
+
+@Composable
+private fun PresetsTabSection(
+    presets: List<SavedPreset>,
+    batchIds: Set<String>,
+    enabled: Boolean,
+    onSave: (String) -> Unit,
+    onLoad: (SavedPreset) -> Unit,
+    onDelete: (SavedPreset) -> Unit,
+    onToggleBatch: (String) -> Unit
+) {
+    var presetName by remember { mutableStateOf("") }
+
+    SectionCard("Save & Load Custom Presets") {
+        Text(
+            text = "အခု Manual ချိန်ထားတဲ့ Delogo + Crop + Speed + Timeline အားလုံးကို Preset နာမည်နဲ့ သိမ်းထားနိုင်ပါတယ်။",
+            color = TextSecondary,
+            fontSize = 11.sp
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = presetName,
+                onValueChange = { presetName = it },
+                placeholder = { Text("Preset နာမည် (ဥပမာ TikTok_v1)", fontSize = 12.sp) },
+                singleLine = true,
+                enabled = enabled,
+                modifier = Modifier.weight(1f)
+            )
+            Button(
+                onClick = {
+                    val clean = presetName.trim().ifBlank { "MyPreset_${presets.size + 1}" }
+                    onSave(clean)
+                    presetName = ""
+                },
+                enabled = enabled,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Save", fontSize = 12.sp)
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+        presets.forEach { preset ->
+            val checked = preset.id in batchIds
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (checked) Color(0xFF1D2430) else Color(0xFF11161D)
+                ),
+                border = BorderStroke(1.dp, if (checked) AccentAmber else BorderDark),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = enabled) { onToggleBatch(preset.id) }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    MiniTag("Play ${"%.2f".format(pattern.playSourceMs / 1000.0)}s")
-                    MiniTag("Freeze ${"%.1f".format(pattern.freezeMs / 1000.0)}s")
-                    MiniTag("Skip ${"%.1f".format(pattern.skipMs / 1000.0)}s")
-                    val spd = if (pattern.alternateSpeed != null) {
-                        "${pattern.speed}x/${pattern.alternateSpeed}x"
-                    } else {
-                        "${pattern.speed}x"
+                    Checkbox(
+                        checked = checked,
+                        onCheckedChange = { if (enabled) onToggleBatch(preset.id) },
+                        colors = CheckboxDefaults.colors(checkedColor = AccentAmber, checkmarkColor = Color.Black)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(preset.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        val c = preset.config
+                        Text(
+                            text = "Play ${c.playSec}s • Frz ${c.freezeSec}s • Skip ${c.skipSec}s • ${c.speed}x • ${c.aspectRatio.label} • Delogo:${c.delogoBoxes.size}",
+                            color = TextSecondary,
+                            fontSize = 11.sp
+                        )
                     }
-                    MiniTag("Speed $spd")
-                    if (pattern.mirrorHorizontal) MiniTag("Mirror")
-                    if (pattern.dynamicCamera) MiniTag("DynCam")
-                    if (pattern.colorAndCrop) MiniTag("Color+Crop")
-                    if (pattern.randomRhythm) MiniTag("Random")
+                    OutlinedButton(
+                        onClick = { onLoad(preset) },
+                        enabled = enabled,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text("Load", fontSize = 11.sp)
+                    }
+                    if (!preset.isBuiltIn) {
+                        IconButton(onClick = { onDelete(preset) }, enabled = enabled) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color(0xFFEF4444), modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
             }
         }
@@ -420,93 +758,35 @@ private fun PatternCard(
 }
 
 @Composable
-private fun MiniTag(text: String) {
-    Surface(
-        color = Color(0xFF252C37),
-        shape = RoundedCornerShape(5.dp)
-    ) {
-        Text(
-            text = text,
-            color = Color(0xFFC9D1D9),
-            fontSize = 10.sp,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        )
-    }
-}
-
-@Composable
-private fun CustomPatternCard(
-    expanded: Boolean,
-    onToggleExpand: () -> Unit,
-    draft: CustomPatternDraft,
-    enabled: Boolean,
-    onDraftChange: ((CustomPatternDraft) -> CustomPatternDraft) -> Unit,
-    onRenderCustom: () -> Unit
-) {
+private fun SectionCard(title: String, content: @Composable () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = CardDark),
         border = BorderStroke(1.dp, BorderDark),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onToggleExpand),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Tune, contentDescription = null, tint = AccentAmber)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Custom Pattern (ကိုယ်တိုင်ချိန်မယ်)", color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                }
-                Icon(
-                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null,
-                    tint = TextSecondary
-                )
-            }
-
-            if (expanded) {
-                Spacer(Modifier.height(10.dp))
-                SliderRow("Play အရှည်", "${"%.1f".format(draft.playSec)}s", draft.playSec, 1.0f..4.0f, enabled) { v ->
-                    onDraftChange { it.copy(playSec = (v * 10f).toInt() / 10f) }
-                }
-                SliderRow("Freeze-Zoom အရှည်", "${"%.1f".format(draft.freezeSec)}s", draft.freezeSec, 0.0f..2.0f, enabled) { v ->
-                    onDraftChange { it.copy(freezeSec = (v * 10f).toInt() / 10f) }
-                }
-                SliderRow("Frame Skip (ကျော်မယ့်အချိန်)", "${"%.1f".format(draft.skipSec)}s", draft.skipSec, 0.0f..2.5f, enabled) { v ->
-                    onDraftChange { it.copy(skipSec = (v * 10f).toInt() / 10f) }
-                }
-                SliderRow("Video Speed", "${"%.2f".format(draft.speed)}x", draft.speed, 0.70f..1.25f, enabled) { v ->
-                    onDraftChange { it.copy(speed = (v * 20f).toInt() / 20f) }
-                }
-                SliderRow("Freeze Zoom-In", "${"%.2f".format(draft.freezeZoomEnd)}x", draft.freezeZoomEnd, 1.00f..1.25f, enabled) { v ->
-                    onDraftChange { it.copy(freezeZoomEnd = (v * 20f).toInt() / 20f) }
-                }
-
-                ToggleRow("Horizontal Mirror (ဘယ်ညာလှန်)", draft.mirror, enabled) { b ->
-                    onDraftChange { it.copy(mirror = b) }
-                }
-                ToggleRow("Dynamic Camera (Zoom/Pan/Tilt)", draft.dynamicCamera, enabled) { b ->
-                    onDraftChange { it.copy(dynamicCamera = b) }
-                }
-                ToggleRow("Color + 6% Crop", draft.colorAndCrop, enabled) { b ->
-                    onDraftChange { it.copy(colorAndCrop = b) }
-                }
-
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onRenderCustom,
-                    enabled = enabled,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Custom Pattern ထုတ်မယ်")
-                }
-            }
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(title, color = AccentAmber, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            content()
         }
+    }
+}
+
+@Composable
+private fun SmallActionButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        border = BorderStroke(1.dp, AccentAmber),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+        modifier = Modifier.height(32.dp)
+    ) {
+        Icon(Icons.Default.Add, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(label, color = TextPrimary, fontSize = 11.sp)
     }
 }
 
@@ -517,9 +797,10 @@ private fun SliderRow(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     enabled: Boolean,
+    modifier: Modifier = Modifier.fillMaxWidth(),
     onChange: (Float) -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
@@ -528,7 +809,7 @@ private fun SliderRow(
             Text(valueText, color = AccentAmber, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
         }
         Slider(
-            value = value,
+            value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onChange,
             valueRange = range,
             enabled = enabled
@@ -539,13 +820,11 @@ private fun SliderRow(
 @Composable
 private fun ToggleRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = TextPrimary, fontSize = 13.sp)
+        Text(label, color = TextPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
@@ -563,14 +842,14 @@ private fun ExportResultCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = AccentGreen, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(10.dp))
+            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = AccentGreen, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${output.pattern.code} — ${formatMs(output.outputDurationMs)} (${"%.1f".format(output.elapsedSec)}s)",
+                    text = "${output.label} — ${formatMs(output.outputDurationMs)} (${"%.1f".format(output.elapsedSec)}s)",
                     color = TextPrimary,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.sp
@@ -596,18 +875,16 @@ private fun ExportResultCard(
 @Composable
 private fun BottomActionBar(
     state: CidLabUiState,
-    onStartBatch: () -> Unit,
+    onExportManual: () -> Unit,
+    onExportBatch: () -> Unit,
     onCancel: () -> Unit
 ) {
-    Surface(
-        color = CardDark,
-        border = BorderStroke(1.dp, BorderDark)
-    ) {
+    Surface(color = CardDark, border = BorderStroke(1.dp, BorderDark)) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (state.renderStatusText.isNotBlank()) {
                 Row(
@@ -638,23 +915,38 @@ private fun BottomActionBar(
                     trackColor = BorderDark
                 )
             }
-            Button(
-                onClick = onStartBatch,
-                enabled = !state.isRendering && state.videoMeta != null && state.selectedPatternIds.isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentAmber, contentColor = Color.Black),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            ) {
-                val count = state.selectedPatternIds.size
-                Text(
-                    text = if (state.isRendering) {
-                        "Render လုပ်နေသည် (${state.batchIndex}/${state.batchTotal})..."
-                    } else {
-                        "ရွေးထားတဲ့ Pattern ($count ခု) ဗီဒီယိုထုတ်မယ်"
-                    },
-                    fontWeight = FontWeight.Bold
-                )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.batchPresetIds.isNotEmpty() && !state.isRendering) {
+                    OutlinedButton(
+                        onClick = onExportBatch,
+                        enabled = state.videoMeta != null,
+                        border = BorderStroke(1.dp, AccentAmber),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                    ) {
+                        Text("Batch (${state.batchPresetIds.size})", color = AccentAmber, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+                Button(
+                    onClick = onExportManual,
+                    enabled = !state.isRendering && state.videoMeta != null,
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentAmber, contentColor = Color.Black),
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .height(46.dp)
+                ) {
+                    Text(
+                        text = if (state.isRendering) {
+                            "Render (${state.batchIndex}/${state.batchTotal})..."
+                        } else {
+                            "Manual Setting နဲ့ ထုတ်မယ်"
+                        },
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
             }
         }
     }

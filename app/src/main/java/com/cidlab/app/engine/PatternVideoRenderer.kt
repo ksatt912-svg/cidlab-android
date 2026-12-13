@@ -34,6 +34,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 data class SourceVideoMeta(
     val uri: Uri,
@@ -44,7 +46,7 @@ data class SourceVideoMeta(
 )
 
 data class RenderPatternOutput(
-    val pattern: CidPattern,
+    val label: String,
     val galleryUri: Uri,
     val savedRelativePath: String,
     val outputDurationMs: Long,
@@ -72,24 +74,97 @@ object PatternVideoRenderer {
             }
         }
 
-    suspend fun renderPattern(
+    suspend fun extractPreviewFrame(context: Context, uri: Uri, timeMs: Long): Bitmap? =
+        withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                val us = timeMs.coerceAtLeast(0L) * 1_000L
+                val raw = retriever.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST)
+                    ?: retriever.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: return@withContext null
+                // Downscale preview bitmap gently if 4K so UI stays crisp and fast
+                val maxSide = 960
+                val longSide = maxOf(raw.width, raw.height)
+                if (longSide > maxSide) {
+                    val scale = maxSide.toFloat() / longSide.toFloat()
+                    val scaled = Bitmap.createScaledBitmap(
+                        raw,
+                        (raw.width * scale).roundToInt().coerceAtLeast(1),
+                        (raw.height * scale).roundToInt().coerceAtLeast(1),
+                        true
+                    )
+                    if (scaled !== raw) raw.recycle()
+                    scaled
+                } else {
+                    raw
+                }
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+
+    fun computeTargetDimensions(meta: SourceVideoMeta, config: LabConfig): Pair<Int, Int> {
+        val crop = config.cropMargins.clamped()
+        val croppedW = (meta.width * (1f - crop.left - crop.right)).roundToInt().coerceAtLeast(120)
+        val croppedH = (meta.height * (1f - crop.top - crop.bottom)).roundToInt().coerceAtLeast(120)
+
+        return when (config.aspectRatio) {
+            AspectRatioOption.ORIGINAL -> {
+                val shortSide = minOf(croppedW, croppedH)
+                val longSide = maxOf(croppedW, croppedH)
+                if (shortSide > 720 || longSide > 1280) {
+                    val s = minOf(720f / shortSide, 1280f / longSide)
+                    evenDim((croppedW * s).roundToInt()) to evenDim((croppedH * s).roundToInt())
+                } else {
+                    evenDim(croppedW) to evenDim(croppedH)
+                }
+            }
+            AspectRatioOption.RATIO_16_9 -> 1280 to 720
+            AspectRatioOption.RATIO_9_16 -> 720 to 1280
+            AspectRatioOption.RATIO_1_1 -> 720 to 720
+            AspectRatioOption.RATIO_4_5 -> 720 to 900
+            AspectRatioOption.RATIO_4_3 -> 960 to 720
+            AspectRatioOption.CUSTOM -> {
+                val rw = config.customRatioW.coerceIn(1f, 32f)
+                val rh = config.customRatioH.coerceIn(1f, 32f)
+                if (rw >= rh) {
+                    val h = 720f
+                    val w = (h * (rw / rh)).coerceAtMost(1280f)
+                    evenDim(w.roundToInt()) to evenDim((w * (rh / rw)).roundToInt())
+                } else {
+                    val w = 720f
+                    val h = (w * (rh / rw)).coerceAtMost(1280f)
+                    evenDim((h * (rw / rh)).roundToInt()) to evenDim(h.roundToInt())
+                }
+            }
+        }
+    }
+
+    private fun evenDim(v: Int): Int = ((v.coerceAtLeast(240)) / 2) * 2
+
+    suspend fun renderConfig(
         context: Context,
         meta: SourceVideoMeta,
-        pattern: CidPattern,
+        config: LabConfig,
+        label: String,
         maxSourceWindowMs: Long,
         onStatus: (String, Int) -> Unit
     ): RenderPatternOutput {
         val startWallMs = System.currentTimeMillis()
         val plan = PatternTimelinePlanner.buildPlan(
             sourceDurationMs = meta.durationMs,
-            pattern = pattern,
+            config = config,
             maxSourceWindowMs = maxSourceWindowMs
         )
-        require(plan.slices.isNotEmpty()) { "Video is too short for pattern ${pattern.code}" }
+        require(plan.slices.isNotEmpty()) { "Video is too short for this timeline setup" }
 
-        val workDir = File(context.cacheDir, "cidlab_${pattern.code}_${System.currentTimeMillis()}").apply { mkdirs() }
+        val workDir = File(context.cacheDir, "cidlab_${System.currentTimeMillis()}").apply { mkdirs() }
         val freezeDir = File(workDir, "freeze").apply { mkdirs() }
-        val tempMp4 = File(workDir, "${pattern.fileTag()}.mp4")
+        val fileTag = config.fileTag(label)
+        val tempMp4 = File(workDir, "$fileTag.mp4")
 
         try {
             val freezeSlices = plan.slices.filter { it.kind == SliceKind.FREEZE_ZOOM }
@@ -105,12 +180,53 @@ object PatternVideoRenderer {
                 emptyMap()
             }
 
-            val baseSpatialEffects = buildSpatialEffects(pattern, meta)
+            val (targetW, targetH) = computeTargetDimensions(meta, config)
+            val crop = config.cropMargins.clamped()
+            val delogoEffect = if (config.delogoBoxes.isNotEmpty()) DelogoBlurGlEffect(config.delogoBoxes) else null
+            val postVisualEffect = VisualPostGlEffect(
+                brightness = config.brightness,
+                microGrain = config.microGrain,
+                vignette = config.vignette,
+                borderInsetPct = config.borderInsetPct
+            )
+            val hasPostVisual = !postVisualEffect.isNoOp(targetW, targetH)
+
             val editedItems = plan.slices.map { slice ->
                 val freezeJpg = if (slice.kind == SliceKind.FREEZE_ZOOM) freezeFiles[slice.srcStartMs] else null
-                if (slice.kind == SliceKind.FREEZE_ZOOM && freezeJpg != null && freezeJpg.exists()) {
-                    val effects = buildList<Effect> {
-                        addAll(baseSpatialEffects)
+                val sliceEffects = buildList<Effect> {
+                    if (slice.kind == SliceKind.PLAY && abs(slice.speed - 1.0f) > 0.005f) {
+                        add(SpeedChangeEffect(slice.speed))
+                    }
+                    // 1. Delogo blur in original source coordinates BEFORE crop/mirror/zoom
+                    if (delogoEffect != null) {
+                        add(delogoEffect)
+                    }
+                    // 2. Manual Crop Margins (NDC: y=+1 top, y=-1 bottom)
+                    if (!crop.isZero) {
+                        add(
+                            Crop(
+                                (-1f + 2f * crop.left).coerceIn(-1f, 0.7f),
+                                (1f - 2f * crop.right).coerceIn(-0.7f, 1f),
+                                (-1f + 2f * crop.bottom).coerceIn(-1f, 0.7f),
+                                (1f - 2f * crop.top).coerceIn(-0.7f, 1f)
+                            )
+                        )
+                    }
+                    // 3. Mirror Horizontal
+                    if (config.mirrorHorizontal) {
+                        add(
+                            ScaleAndRotateTransformation.Builder()
+                                .setScale(-1f, 1f)
+                                .build()
+                        )
+                    }
+                    // 4. Freeze-Zoom / Dynamic Camera / Rotation
+                    val needsCam = slice.zoomStart > 1.005f ||
+                        slice.zoomEnd > 1.005f ||
+                        abs(slice.zoomEnd - slice.zoomStart) > 0.005f ||
+                        abs(slice.tiltDeg) > 0.05f ||
+                        abs(slice.panDriftX) > 0.001f
+                    if (needsCam) {
                         add(
                             SmoothZoomGlEffect(
                                 zoomStart = slice.zoomStart,
@@ -119,10 +235,39 @@ object PatternVideoRenderer {
                                 anchorX = slice.anchorX,
                                 anchorY = slice.anchorY,
                                 tiltDeg = slice.tiltDeg,
-                                panDriftX = 0f
+                                panDriftX = slice.panDriftX
                             )
                         )
                     }
+                    // 5. Aspect Ratio & Fit Mode
+                    if (config.aspectRatio != AspectRatioOption.ORIGINAL && config.fitMode == RatioFitMode.BLUR_BG) {
+                        add(AspectBlurBackdropGlEffect(targetW, targetH))
+                    } else {
+                        val layout = if (config.aspectRatio != AspectRatioOption.ORIGINAL && config.fitMode == RatioFitMode.FILL_CROP) {
+                            Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+                        } else {
+                            Presentation.LAYOUT_SCALE_TO_FIT
+                        }
+                        add(Presentation.createForWidthAndHeight(targetW, targetH, layout))
+                    }
+                    // 6. Color & Texture & Border Post-Effects
+                    if (abs(config.contrast) > 0.005f) {
+                        add(Contrast(config.contrast.coerceIn(-0.4f, 0.4f)))
+                    }
+                    if (abs(config.hueDeg) > 0.2f || abs(config.saturation) > 0.2f) {
+                        add(
+                            HslAdjustment.Builder()
+                                .adjustHue(config.hueDeg.coerceIn(-45f, 45f))
+                                .adjustSaturation(config.saturation.coerceIn(-50f, 50f))
+                                .build()
+                        )
+                    }
+                    if (hasPostVisual) {
+                        add(postVisualEffect)
+                    }
+                }
+
+                if (slice.kind == SliceKind.FREEZE_ZOOM && freezeJpg != null && freezeJpg.exists()) {
                     val imgMedia = MediaItem.Builder()
                         .setUri(Uri.fromFile(freezeJpg))
                         .setMimeType(MimeTypes.IMAGE_JPEG)
@@ -132,7 +277,7 @@ object PatternVideoRenderer {
                         .setDurationUs(slice.outDurationMs * 1_000L)
                         .setFrameRate(30)
                         .setRemoveAudio(true)
-                        .setEffects(Effects(emptyList(), effects))
+                        .setEffects(Effects(emptyList(), sliceEffects))
                         .build()
                 } else {
                     val safeStart = slice.srcStartMs.coerceIn(0L, (meta.durationMs - 100L).coerceAtLeast(0L))
@@ -141,34 +286,12 @@ object PatternVideoRenderer {
                     } else {
                         slice.srcEndMs.coerceIn(safeStart + 100L, meta.durationMs)
                     }
-                    val clipSpeed = if (slice.kind == SliceKind.FREEZE_ZOOM) {
-                        ((safeEnd - safeStart).coerceAtLeast(80L).toFloat() / slice.outDurationMs.toFloat())
+                    val effectiveEffects = if (slice.kind == SliceKind.FREEZE_ZOOM) {
+                        val fallbackSpeed = ((safeEnd - safeStart).coerceAtLeast(80L).toFloat() / slice.outDurationMs.toFloat())
                             .coerceIn(0.25f, 1.5f)
+                        listOf(SpeedChangeEffect(fallbackSpeed)) + sliceEffects
                     } else {
-                        slice.speed
-                    }
-                    val effects = buildList<Effect> {
-                        if (kotlin.math.abs(clipSpeed - 1.0f) > 0.005f) {
-                            add(SpeedChangeEffect(clipSpeed))
-                        }
-                        addAll(baseSpatialEffects)
-                        val needsCam = slice.zoomStart > 1.005f ||
-                            kotlin.math.abs(slice.zoomEnd - slice.zoomStart) > 0.005f ||
-                            kotlin.math.abs(slice.tiltDeg) > 0.05f ||
-                            kotlin.math.abs(slice.panDriftX) > 0.001f
-                        if (needsCam) {
-                            add(
-                                SmoothZoomGlEffect(
-                                    zoomStart = slice.zoomStart,
-                                    zoomEnd = slice.zoomEnd,
-                                    durationUs = slice.outDurationMs * 1_000L,
-                                    anchorX = slice.anchorX,
-                                    anchorY = slice.anchorY,
-                                    tiltDeg = slice.tiltDeg,
-                                    panDriftX = slice.panDriftX
-                                )
-                            )
-                        }
+                        sliceEffects
                     }
                     val media = MediaItem.Builder()
                         .setUri(meta.uri)
@@ -181,7 +304,7 @@ object PatternVideoRenderer {
                         .build()
                     EditedMediaItem.Builder(media)
                         .setRemoveAudio(true)
-                        .setEffects(Effects(emptyList(), effects))
+                        .setEffects(Effects(emptyList(), effectiveEffects))
                         .build()
                 }
             }
@@ -189,22 +312,22 @@ object PatternVideoRenderer {
             val sequence = EditedMediaItemSequence.Builder(editedItems).build()
             val composition = Composition.Builder(listOf(sequence)).build()
 
-            onStatus("${pattern.code} Render လုပ်နေသည်...", 20)
+            onStatus("$label Render လုပ်နေသည်...", 20)
             runTransformer(context, composition, tempMp4) { pct ->
                 val scaled = 20 + (pct * 0.75f).toInt()
-                onStatus("${pattern.code} Render ($pct%)...", scaled.coerceIn(20, 95))
+                onStatus("$label Render ($pct%)...", scaled.coerceIn(20, 95))
             }
 
             onStatus("Gallery (Movies/CIDLab) သို့ သိမ်းနေသည်...", 97)
-            val baseName = meta.displayName.substringBeforeLast('.').take(24)
-            val exportTitle = "${pattern.fileTag()}_${baseName}.mp4"
+            val baseName = meta.displayName.substringBeforeLast('.').take(20)
+            val exportTitle = "${fileTag}_${baseName}.mp4"
             val (galleryUri, relPath) = GalleryExportHelper.saveVideoToGallery(context, tempMp4, exportTitle)
 
             val elapsed = (System.currentTimeMillis() - startWallMs) / 1000.0
             onStatus("ပြီးပါပြီ (${"%.1f".format(elapsed)}s)", 100)
 
             return RenderPatternOutput(
-                pattern = pattern,
+                label = label,
                 galleryUri = galleryUri,
                 savedRelativePath = relPath,
                 outputDurationMs = plan.totalOutputMs,
@@ -215,32 +338,6 @@ object PatternVideoRenderer {
         } finally {
             runCatching { workDir.deleteRecursively() }
         }
-    }
-
-    private fun buildSpatialEffects(pattern: CidPattern, meta: SourceVideoMeta): List<Effect> {
-        val list = mutableListOf<Effect>()
-        if (pattern.colorAndCrop) {
-            list.add(Crop(-0.94f, 0.94f, -0.94f, 0.94f))
-            list.add(Contrast(0.10f))
-            list.add(
-                HslAdjustment.Builder()
-                    .adjustSaturation(10f)
-                    .adjustHue(4f)
-                    .adjustLightness(2f)
-                    .build()
-            )
-        }
-        if (pattern.mirrorHorizontal) {
-            list.add(
-                ScaleAndRotateTransformation.Builder()
-                    .setScale(-1f, 1f)
-                    .build()
-            )
-        }
-        // Normalize output resolution to max 720p for fast phone testing
-        val targetHeight = minOf(meta.height.coerceAtLeast(360), 720)
-        list.add(Presentation.createForHeight(targetHeight))
-        return list
     }
 
     private suspend fun runTransformer(
