@@ -40,15 +40,22 @@ object PatternTimelinePlanner {
     fun buildPlan(
         sourceDurationMs: Long,
         config: LabConfig,
-        maxSourceWindowMs: Long = Long.MAX_VALUE
+        maxSourceWindowMs: Long = Long.MAX_VALUE,
+        startOffsetMs: Long = 0L
     ): PatternPlan {
-        val effectiveEndMs = minOf(sourceDurationMs, maxSourceWindowMs).coerceAtLeast(0L)
-        if (effectiveEndMs < 200L) {
+        val safeStartMs = startOffsetMs.coerceIn(0L, (sourceDurationMs - 300L).coerceAtLeast(0L))
+        val windowEndMs = if (maxSourceWindowMs == Long.MAX_VALUE) {
+            sourceDurationMs
+        } else {
+            (safeStartMs + maxSourceWindowMs).coerceAtMost(sourceDurationMs)
+        }
+        val effectiveEndMs = windowEndMs.coerceAtLeast(0L)
+        if (effectiveEndMs - safeStartMs < 200L) {
             return PatternPlan(emptyList(), 0, 0, 0L, 0L)
         }
 
         val slices = mutableListOf<PlannedSlice>()
-        var cursorMs = 0L
+        var cursorMs = safeStartMs
         var cycle = 0
         var playCount = 0
         var freezeCount = 0
@@ -157,7 +164,7 @@ object PatternTimelinePlanner {
             playCount = playCount,
             freezeCount = freezeCount,
             totalOutputMs = totalOutMs,
-            sourceCoveredMs = cursorMs.coerceAtMost(effectiveEndMs)
+            sourceCoveredMs = (cursorMs.coerceAtMost(effectiveEndMs) - safeStartMs).coerceAtLeast(0L)
         )
     }
 }

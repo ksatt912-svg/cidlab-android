@@ -211,15 +211,18 @@ object PatternVideoRenderer {
         config: LabConfig,
         label: String,
         maxSourceWindowMs: Long,
+        startOffsetMs: Long = 0L,
         onStatus: (String, Int) -> Unit
     ): RenderPatternOutput {
         val startWallMs = System.currentTimeMillis()
         // Keep a 350ms safety buffer from true EOF so final clip always has decodable frames
-        val safeMaxWindowMs = minOf(maxSourceWindowMs, (meta.durationMs - 350L).coerceAtLeast(500L))
+        val safeEofMs = (meta.durationMs - 350L).coerceAtLeast(500L)
+        val safeStartMs = startOffsetMs.coerceIn(0L, (safeEofMs - 400L).coerceAtLeast(0L))
         val plan = PatternTimelinePlanner.buildPlan(
-            sourceDurationMs = meta.durationMs,
+            sourceDurationMs = safeEofMs,
             config = config,
-            maxSourceWindowMs = safeMaxWindowMs
+            maxSourceWindowMs = maxSourceWindowMs,
+            startOffsetMs = safeStartMs
         )
         require(plan.slices.isNotEmpty()) { "Video is too short for this timeline setup" }
 
@@ -327,6 +330,15 @@ object PatternVideoRenderer {
         )
         val hasPostVisual = !postVisualEffect.isNoOp(targetW, targetH)
 
+        // Compute cumulative output cut boundaries inside this chunk for smooth V3 cross-dissolves
+        val chunkBoundaryOutUs = buildList<Long> {
+            var accMs = 0L
+            for (i in 0 until chunkSlices.size - 1) {
+                accMs += chunkSlices[i].outDurationMs
+                add(accMs * 1_000L)
+            }
+        }.toLongArray()
+
         val compositionPostEffects = buildList<Effect> {
             if (abs(config.contrast) > 0.005f) {
                 add(Contrast(config.contrast.coerceIn(-0.4f, 0.4f)))
@@ -339,7 +351,20 @@ object PatternVideoRenderer {
                         .build()
                 )
             }
-            if (hasPostVisual) {
+            if (config.v3InsetEnabled) {
+                val centerScale = config.v3CardScale.coerceIn(0.76f, 0.94f)
+                val spec = V3DynamicInsetSpec(
+                    minInsetScale = (centerScale - 0.03f).coerceAtLeast(0.74f),
+                    maxInsetScale = (centerScale + 0.03f).coerceAtMost(0.95f),
+                    vignetteStrength = config.vignette.coerceIn(0f, 0.45f),
+                    microGridStrength = config.v3MicroGrid.coerceIn(0f, 0.05f),
+                    microGrainStrength = config.microGrain.coerceIn(0f, 0.08f),
+                    temporalBlendStrength = config.v3TemporalBlend.coerceIn(0f, 0.30f),
+                    dissolveDurationUs = config.v3DissolveMs.coerceIn(0, 300).toLong() * 1_000L,
+                    brightnessOffset = config.brightness.coerceIn(-0.30f, 0.30f)
+                )
+                add(V3DynamicInsetGlEffect(spec, chunkBoundaryOutUs))
+            } else if (hasPostVisual) {
                 add(postVisualEffect)
             }
         }

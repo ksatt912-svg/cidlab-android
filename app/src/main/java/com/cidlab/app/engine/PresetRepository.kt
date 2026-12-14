@@ -10,57 +10,78 @@ object PresetRepository {
 
     val starterPresets: List<SavedPreset> = listOf(
         SavedPreset(
-            id = "starter_drama_shield1",
-            name = "Drama Shield 1: 1.8s Out + 12fps + Zoom/Squeeze",
+            id = "starter_v3_clean",
+            name = "V3 Clean (94% Proven • Smooth 30fps)",
             isBuiltIn = true,
             config = LabConfig(
                 playSec = 1.8f,
                 playIsOutputTime = true,
-                freezeSec = 1.0f,
-                skipSec = 2.0f,
-                targetFps = 12,
+                freezeSec = 0.8f,
+                skipSec = 2.5f,
+                targetFps = 0,
+                speed = 0.75f,
+                mirrorHorizontal = true,
+                baseZoom = 1.16f,
+                dynamicCamera = true,
+                cropMargins = CropMargins(left = 0.06f, top = 0.06f, right = 0.06f, bottom = 0.06f),
+                contrast = 0.06f,
+                saturation = 7f,
+                hueDeg = 5f,
+                microGrain = 0.024f,
+                vignette = 0.19f,
+                v3InsetEnabled = true,
+                v3CardScale = 0.86f,
+                v3TemporalBlend = 0.15f,
+                v3DissolveMs = 180,
+                v3MicroGrid = 0.022f
+            )
+        ),
+        SavedPreset(
+            id = "starter_v3_jumpcut",
+            name = "V3 Smooth JumpCut (No Freeze • 30fps)",
+            isBuiltIn = true,
+            config = LabConfig(
+                playSec = 1.8f,
+                playIsOutputTime = true,
+                freezeSec = 0.0f,
+                skipSec = 3.0f,
+                targetFps = 0,
+                speed = 0.75f,
+                mirrorHorizontal = true,
+                baseZoom = 1.16f,
+                dynamicCamera = true,
+                cropMargins = CropMargins(left = 0.06f, top = 0.06f, right = 0.06f, bottom = 0.06f),
+                contrast = 0.06f,
+                saturation = 7f,
+                hueDeg = 5f,
+                microGrain = 0.024f,
+                vignette = 0.19f,
+                v3InsetEnabled = true,
+                v3CardScale = 0.86f,
+                v3TemporalBlend = 0.15f,
+                v3DissolveMs = 180,
+                v3MicroGrid = 0.022f
+            )
+        ),
+        SavedPreset(
+            id = "starter_clean_fullscreen",
+            name = "Clean Full-Screen (No Card • 30fps)",
+            isBuiltIn = true,
+            config = LabConfig(
+                playSec = 1.9f,
+                playIsOutputTime = true,
+                freezeSec = 0.8f,
+                skipSec = 2.5f,
+                targetFps = 0,
                 speed = 0.80f,
                 mirrorHorizontal = true,
-                baseZoom = 1.12f,
-                squeezeX = 0.94f,
+                baseZoom = 1.18f,
                 dynamicCamera = true,
-                contrast = 0.08f,
-                saturation = 10f,
-                microGrain = 0.03f,
-                overlayShimmer = 0.25f
-            )
-        ),
-        SavedPreset(
-            id = "starter_drama_glass",
-            name = "Drama Shield 2: Living Card 12% + 15fps + 1.6s Out",
-            isBuiltIn = true,
-            config = LabConfig(
-                playSec = 1.6f,
-                playIsOutputTime = true,
-                freezeSec = 1.2f,
-                skipSec = 1.8f,
-                targetFps = 15,
-                speed = 0.85f,
-                alternateSpeedEnabled = true,
-                alternateSpeed = 1.12f,
-                mirrorHorizontal = true,
-                baseZoom = 1.08f,
-                cardInsetPct = 0.12f,
+                cropMargins = CropMargins(left = 0.06f, top = 0.06f, right = 0.06f, bottom = 0.06f),
                 contrast = 0.06f,
-                microGrain = 0.03f,
-                overlayShimmer = 0.20f
-            )
-        ),
-        SavedPreset(
-            id = "starter_29_10_10",
-            name = "Baseline: 2.0s Out / 1s Freeze / 1.5s Skip",
-            isBuiltIn = true,
-            config = LabConfig(
-                playSec = 2.0f,
-                playIsOutputTime = true,
-                freezeSec = 1.0f,
-                skipSec = 1.5f,
-                speed = 1.0f
+                saturation = 7f,
+                hueDeg = 5f,
+                microGrain = 0.02f
             )
         )
     )

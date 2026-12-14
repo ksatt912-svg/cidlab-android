@@ -320,12 +320,13 @@ void main() {
         vec2 aspect = uResolution / minDim;
         vec2 p = (uv - 0.5) * aspect;
         vec2 halfExt = 0.5 * aspect;
-        float cornerR = 0.045;
-        float dCard = sdRoundedBox(p, halfExt - vec2(cardInset), cornerR);
+        float insetScale = clamp(1.0 - 2.0 * cardInset, 0.70, 0.96);
+        float cornerR = 0.036;
+        float dCard = sdRoundedBox(p, halfExt * insetScale, cornerR);
         float aa = 1.5 / minDim;
         float inside = 1.0 - smoothstep(-aa, aa, dCard);
 
-        vec2 fgUv = (uv - cardInset) / max(0.05, 1.0 - 2.0 * cardInset);
+        vec2 fgUv = (uv - 0.5) / insetScale + 0.5;
         vec3 fg = texture2D(uTexSampler, clampUv(fgUv)).rgb;
         if (inside >= 0.999) {
             col = fg;

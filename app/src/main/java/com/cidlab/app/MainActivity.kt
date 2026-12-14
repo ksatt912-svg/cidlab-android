@@ -238,6 +238,38 @@ fun CidLabScreen(vm: CidLabViewModel = viewModel()) {
                                 )
                             }
                         }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Start (${formatMs(state.startOffsetMs)}):", color = TextSecondary, fontSize = 11.sp)
+                            listOf(0L to "0:00", 30_000L to "0:30", 60_000L to "1:00").forEach { (ms, lbl) ->
+                                FilterChip(
+                                    selected = state.startOffsetMs == ms,
+                                    onClick = { vm.setStartOffsetMs(ms) },
+                                    enabled = !state.isRendering,
+                                    label = { Text(lbl, fontSize = 11.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = AccentAmber,
+                                        selectedLabelColor = Color.Black
+                                    )
+                                )
+                            }
+                            if (state.videoMeta != null) {
+                                FilterChip(
+                                    selected = state.startOffsetMs == state.previewTimeMs && state.startOffsetMs !in listOf(0L, 30_000L, 60_000L),
+                                    onClick = { vm.setStartOffsetMs(state.previewTimeMs) },
+                                    enabled = !state.isRendering,
+                                    label = { Text("Preview မှ", fontSize = 11.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = AccentAmber,
+                                        selectedLabelColor = Color.Black
+                                    )
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -640,7 +672,24 @@ private fun VisualTabSection(
     enabled: Boolean,
     onUpdate: ((LabConfig) -> LabConfig) -> Unit
 ) {
-    SectionCard("Camera, Living Card, Color & Shimmer") {
+    SectionCard("V3 Clean Card, Camera & Color") {
+        ToggleRow("V3 Dynamic Inset Card (94% Proven • Rounded Card + Dissolve)", config.v3InsetEnabled, enabled) { b ->
+            onUpdate { it.copy(v3InsetEnabled = b) }
+        }
+        if (config.v3InsetEnabled) {
+            SliderRow("V3 Card Size", "${(config.v3CardScale * 100).roundToInt()}%", config.v3CardScale, 0.76f..0.94f, enabled) { v ->
+                onUpdate { it.copy(v3CardScale = ((v * 100f).roundToInt() / 100f)) }
+            }
+            SliderRow("Cross-Dissolve (Cut ကြား ဖျော့ကူး)", "${config.v3DissolveMs}ms", config.v3DissolveMs.toFloat(), 0f..300f, enabled) { v ->
+                onUpdate { it.copy(v3DissolveMs = ((v / 20f).roundToInt() * 20)) }
+            }
+            SliderRow("Temporal Frame Blend", "${(config.v3TemporalBlend * 100).roundToInt()}%", config.v3TemporalBlend, 0f..0.30f, enabled) { v ->
+                onUpdate { it.copy(v3TemporalBlend = v) }
+            }
+            SliderRow("Micro-Grid Lattice", "${"%.1f".format(config.v3MicroGrid * 100)}%", config.v3MicroGrid, 0f..0.05f, enabled) { v ->
+                onUpdate { it.copy(v3MicroGrid = v) }
+            }
+        }
         ToggleRow("Horizontal Mirror (တစ်ပုဒ်လုံး ဘယ်ညာလှန်)", config.mirrorHorizontal, enabled) { b ->
             onUpdate { it.copy(mirrorHorizontal = b) }
         }
@@ -652,12 +701,6 @@ private fun VisualTabSection(
         }
         SliderRow("Horizontal Squeeze / Stretch", "${"%.2f".format(config.squeezeX)}x", config.squeezeX, 0.90f..1.10f, enabled) { v ->
             onUpdate { it.copy(squeezeX = ((v * 50f).roundToInt() / 50f)) }
-        }
-        SliderRow("Living-Glass Card Inset (Blur BG Card)", "${(config.cardInsetPct * 100).roundToInt()}%", config.cardInsetPct, 0f..0.22f, enabled) { v ->
-            onUpdate { it.copy(cardInsetPct = v) }
-        }
-        SliderRow("Animated Overlay Shimmer", "${(config.overlayShimmer * 100).roundToInt()}%", config.overlayShimmer, 0f..1.0f, enabled) { v ->
-            onUpdate { it.copy(overlayShimmer = v) }
         }
         ToggleRow("Alternate Micro-Tilt (±0.9°)", config.alternateTilt, enabled) { b ->
             onUpdate { it.copy(alternateTilt = b) }

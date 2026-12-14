@@ -40,6 +40,7 @@ data class CidLabUiState(
     val videoMeta: SourceVideoMeta? = null,
     val previewBitmap: Bitmap? = null,
     val previewTimeMs: Long = 0L,
+    val startOffsetMs: Long = 0L,
     val testWindow: TestWindowOption = TestWindowOption.SEC_60,
     val activeTab: LabTab = LabTab.DELOGO,
     val config: LabConfig = LabConfig(),
@@ -78,6 +79,7 @@ class CidLabViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         videoMeta = meta,
                         previewTimeMs = initialSeek,
+                        startOffsetMs = 0L,
                         renderStatusText = "",
                         errorText = if (meta.durationMs <= 0L) "Video duration ဖတ်မရပါ" else null
                     )
@@ -111,6 +113,12 @@ class CidLabViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setTestWindow(option: TestWindowOption) {
         _state.update { it.copy(testWindow = option) }
+    }
+
+    fun setStartOffsetMs(offsetMs: Long) {
+        val dur = _state.value.videoMeta?.durationMs ?: Long.MAX_VALUE
+        val safe = offsetMs.coerceIn(0L, (dur - 1_000L).coerceAtLeast(0L))
+        _state.update { it.copy(startOffsetMs = safe) }
     }
 
     fun setActiveTab(tab: LabTab) {
@@ -213,7 +221,7 @@ class CidLabViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val label = cur.activePresetName ?: "MANUAL"
-        runJobBatch(meta, listOf(label to cur.config), cur.testWindow.maxMs)
+        runJobBatch(meta, listOf(label to cur.config), cur.testWindow.maxMs, cur.startOffsetMs)
     }
 
     fun renderSelectedBatchPresets() {
@@ -227,7 +235,7 @@ class CidLabViewModel(application: Application) : AndroidViewModel(application) 
             _state.update { it.copy(errorText = "Batch ထုတ်ဖို့ Preset အနည်းဆုံး ၁ ခု ရွေးပေးပါ") }
             return
         }
-        runJobBatch(meta, chosen, cur.testWindow.maxMs)
+        runJobBatch(meta, chosen, cur.testWindow.maxMs, cur.startOffsetMs)
     }
 
     fun cancelRender() {
@@ -241,7 +249,8 @@ class CidLabViewModel(application: Application) : AndroidViewModel(application) 
     private fun runJobBatch(
         meta: SourceVideoMeta,
         items: List<Pair<String, LabConfig>>,
-        maxWindowMs: Long
+        maxWindowMs: Long,
+        startOffsetMs: Long
     ) {
         if (renderJob?.isActive == true) return
         val ctx = getApplication<Application>()
@@ -271,6 +280,7 @@ class CidLabViewModel(application: Application) : AndroidViewModel(application) 
                         config = cfg,
                         label = label,
                         maxSourceWindowMs = maxWindowMs,
+                        startOffsetMs = startOffsetMs,
                         onStatus = { msg, pct ->
                             _state.update {
                                 it.copy(

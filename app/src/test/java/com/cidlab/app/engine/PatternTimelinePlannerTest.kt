@@ -111,4 +111,18 @@ class PatternTimelinePlannerTest {
             assertTrue("Base zoom should be applied", s.zoomStart >= 1.10f)
         }
     }
+
+    @Test
+    fun startOffsetShiftsPlannedSlicesCleanly() {
+        val cfg = LabConfig(playSec = 2.0f, playIsOutputTime = true, freezeSec = 0.8f, skipSec = 2.0f, speed = 1.0f)
+        val plan = PatternTimelinePlanner.buildPlan(
+            sourceDurationMs = 120_000L,
+            config = cfg,
+            maxSourceWindowMs = 30_000L,
+            startOffsetMs = 30_000L
+        )
+        assertTrue(plan.slices.isNotEmpty())
+        assertEquals(30_000L, plan.slices.first().srcStartMs)
+        assertTrue(plan.slices.last().srcEndMs <= 60_000L)
+    }
 }

@@ -167,6 +167,13 @@ data class LabConfig(
     val cardInsetPct: Float = 0f,
     val overlayShimmer: Float = 0f,
 
+    // StudioMax V3 Clean Card + Temporal Blend + Cross-Dissolve
+    val v3InsetEnabled: Boolean = false,
+    val v3CardScale: Float = 0.86f,
+    val v3TemporalBlend: Float = 0.15f,
+    val v3DissolveMs: Int = 180,
+    val v3MicroGrid: Float = 0.022f,
+
     // Crop & Aspect Ratio
     val aspectRatio: AspectRatioOption = AspectRatioOption.ORIGINAL,
     val customRatioW: Float = 9f,
@@ -188,8 +195,9 @@ data class LabConfig(
             "${"%.2f".format(speed)}x"
         }
         val fpsTag = if (targetFps > 0) "_${targetFps}fps" else ""
+        val v3Tag = if (v3InsetEnabled) "_v3" else ""
         val blurTag = if (delogoBoxes.isNotEmpty()) "_delogo${delogoBoxes.size}" else ""
-        return "${cleanHint}_p${"%.1f".format(playSec)}_f${"%.1f".format(freezeSec)}_s${"%.1f".format(skipSec)}_${spdTag}${fpsTag}${blurTag}"
+        return "${cleanHint}_p${"%.1f".format(playSec)}_f${"%.1f".format(freezeSec)}_s${"%.1f".format(skipSec)}_${spdTag}${fpsTag}${v3Tag}${blurTag}"
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -220,6 +228,11 @@ data class LabConfig(
         put("borderInsetPct", borderInsetPct.toDouble())
         put("cardInsetPct", cardInsetPct.toDouble())
         put("overlayShimmer", overlayShimmer.toDouble())
+        put("v3InsetEnabled", v3InsetEnabled)
+        put("v3CardScale", v3CardScale.toDouble())
+        put("v3TemporalBlend", v3TemporalBlend.toDouble())
+        put("v3DissolveMs", v3DissolveMs)
+        put("v3MicroGrid", v3MicroGrid.toDouble())
         put("aspectRatio", aspectRatio.name)
         put("customRatioW", customRatioW.toDouble())
         put("customRatioH", customRatioH.toDouble())
@@ -269,6 +282,11 @@ data class LabConfig(
                 borderInsetPct = obj.optDouble("borderInsetPct", 0.0).toFloat().coerceIn(0f, 0.12f),
                 cardInsetPct = obj.optDouble("cardInsetPct", 0.0).toFloat().coerceIn(0f, 0.24f),
                 overlayShimmer = obj.optDouble("overlayShimmer", 0.0).toFloat().coerceIn(0f, 1.0f),
+                v3InsetEnabled = obj.optBoolean("v3InsetEnabled", false),
+                v3CardScale = obj.optDouble("v3CardScale", 0.86).toFloat().coerceIn(0.76f, 0.94f),
+                v3TemporalBlend = obj.optDouble("v3TemporalBlend", 0.15).toFloat().coerceIn(0f, 0.30f),
+                v3DissolveMs = obj.optInt("v3DissolveMs", 180).coerceIn(0, 300),
+                v3MicroGrid = obj.optDouble("v3MicroGrid", 0.022).toFloat().coerceIn(0f, 0.05f),
                 aspectRatio = runCatching { AspectRatioOption.valueOf(obj.optString("aspectRatio")) }
                     .getOrDefault(AspectRatioOption.ORIGINAL),
                 customRatioW = obj.optDouble("customRatioW", 9.0).toFloat().coerceIn(1f, 32f),
